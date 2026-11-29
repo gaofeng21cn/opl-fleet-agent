@@ -18,6 +18,14 @@
   <img src="https://img.shields.io/badge/macOS-13%2B-black.svg" alt="macOS 13 或更高版本">
 </p>
 
+<p align="center">
+  <a href="#这是什么">概览</a> ·
+  <a href="#macos-安装">安装</a> ·
+  <a href="#与-opl-fleet-gateway-协同">Fleet Gateway</a> ·
+  <a href="#隐私边界">隐私</a> ·
+  <a href="#文档导航">文档</a>
+</p>
+
 ![OPL Fleet Agent 面板](docs/assets/opl-fleet-agent-panel.png)
 
 <table>
@@ -131,29 +139,15 @@ Windows 代码签名信任。
 ### 与 OPL Fleet Gateway 协同
 
 [OPL Fleet Gateway](https://github.com/gaofeng21cn/opl-fleet-cockpit) 用于把多台电脑上的 Codex
-汇总指标和局域网网络状态集中显示在浏览器或 Android 常驻屏上。
+汇总指标与局域网网络状态集中展示在浏览器或 Android 常驻屏上。在 macOS 上，OPL Fleet Cockpit
+无需开启 Gateway 推送即可在局域网内直接发现并查看本机只读状态；开启舰队模式后，macOS 与
+Windows 桌面端均会自动发现局域网内的 Gateway、在首次连接时生成独立设备密钥，并在你核对六位配对码
+批准后开始签名上报（无需手动复制共享令牌，也可随时在设置中停用或配置）。
 
-macOS 版 OPL Fleet Agent 会发布既有协议服务名 `_opl-fleet-agent._tcp.local` 和只读本机状态端点，
-使 OPL Fleet Cockpit 无需启用 Gateway 推送即可显示这台 Mac。Direct 只提供汇总 TPS、
-活跃会话数、主机 CPU、网络吞吐以及所选 Pet 资源；Windows 本版尚未发布 Direct 服务。
-
-舰队模式下，Agent 可通过 `_ambient-ops._tcp.local` 自动发现 Gateway。首次连接
-时，桌面应用会在本机生成独立设备密钥并打开批准页；用户核对六位配对码后，应用
-开始发送签名快照，不需要复制共享令牌。
-
-macOS 私钥保存在 Keychain，Windows 私钥只以当前用户 DPAPI 密文保存。OPL Fleet Gateway
-仅保存对应公钥。上报内容包括：
-
-- 稳定机器标识、机器名和平台
-- 采集时间与采集状态
-- 最近 `1 分钟 / 5 分钟` 的汇总 Token 计数
-- 活跃会话数
-- 可选宠物定义与活动状态
-
-上报还可包含可用的 CPU 和网络汇总观测。会话标识、本地路径、网络接口身份、
-地址、提示词、回复正文、凭据、原始日志和工具内容均不在上报字段中。两个桌面版本默认启用 Gateway 发现，
-签名上报需要先批准设备；可在设置中停用或配置。手工连接见 [Agent 运维](docs/operations.md)，
-协议和只读权威边界见[架构](docs/architecture.md)。
+无论是局域网直连还是 Gateway 上报，都只发送允许清单内的汇总指标（机器标签、采集状态、
+`1 分钟 / 5 分钟` 吞吐计数、活跃会话数、可选的主机 CPU/网络汇总与宠物状态），绝不包含提示词、
+回复正文、凭据、本地路径、会话标识或原始日志。关于 Bonjour/mDNS 服务名、Keychain/DPAPI
+私钥存储、完整上报字段与手工连接方式，请参阅[Agent 运维](docs/operations.md#connect-a-desktop-to-fleet-gateway)与[架构](docs/architecture.md)。
 
 ### 隐私边界
 

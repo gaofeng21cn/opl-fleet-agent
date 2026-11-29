@@ -44,16 +44,23 @@ is retained evidence, not renewed collection.
 ## Connect a desktop to Fleet Gateway
 
 Desktop Gateway integration and discovery are enabled by default on both
-desktops. On macOS, the Settings section displays the active node ID and offers a
+desktops; signed pushes wait for visible device approval and can be disabled or
+configured in Settings. For fleet mode, the desktop discovers
+`_ambient-ops._tcp.local` over Bonjour/mDNS automatically. On first connection,
+it creates a local per-device key and opens the approval page; after an operator
+verifies the displayed six-digit code, signed pushes begin without copying a
+shared token. Do not approve an unknown device or extract its private key.
+
+On macOS, the Settings section displays the active node ID and offers a
 one-click sync action whenever it differs from the current hostname, and
 cross-hardware migrations (such as macOS Migration Assistant) automatically adapt
 the node ID and rotate the per-device pairing key without editing plist files.
-Use Settings to disable Gateway integration or choose an endpoint, and complete
-visible device approval before signed pushes can be accepted. An operator can
-trigger rediscovery and help verify the displayed six-digit code; do not approve
-an unknown device or extract its private key. Disable integration from Settings
-to stop pushes. macOS Direct availability is a separate transport, described in
-[architecture](architecture.md).
+Separately, macOS publishes the established Direct protocol service name
+`_opl-fleet-agent._tcp.local` and a read-only local status endpoint so OPL Fleet
+Cockpit can display that Mac without enabling Gateway pushes. The Direct
+provider exposes aggregate TPS, active sessions, host CPU and network throughput,
+and the selected pet asset; Windows does not publish the Direct provider yet.
+Protocol and read-only ownership boundaries live in [architecture](architecture.md).
 
 For a manual connection, macOS accepts a hostname or IP without a scheme. Local
 addresses default to HTTP on port `8787`; non-local hosts default to HTTPS.
@@ -63,10 +70,23 @@ that error does not itself prove the server lacks HTTPS. Windows accepts an
 absolute HTTP(S) Gateway URL.
 
 The desktop bearer-token field remains implemented, while signed per-device
-pairing is the default setup path. Private keys remain in Keychain on macOS or
-current-user DPAPI ciphertext on Windows; the Gateway receives the public key.
-Windows settings persist `ProtectedDevicePrivateKey`, never the plaintext key.
-An approved device can resume signed pushes across application restarts.
+pairing is the default setup path. Private keys stay in Keychain on macOS or as
+current-user DPAPI ciphertext on Windows (Windows settings persist
+`ProtectedDevicePrivateKey`, never the plaintext key), and OPL Fleet Gateway
+stores only the corresponding public key. An approved device can resume signed
+pushes across application restarts.
+
+Gateway telemetry includes only allowlisted aggregates:
+
+- stable machine identity, machine name, and platform;
+- collection time and status;
+- aggregate `1m` and `5m` token counters;
+- active-session count;
+- optional pet definition and activity state; and
+- available aggregate CPU and network observations.
+
+Session identifiers, local paths, interface identities, addresses, prompts,
+responses, credentials, raw logs, and tool content are excluded.
 
 ## Run the headless push command
 

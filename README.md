@@ -18,6 +18,14 @@
   <img src="https://img.shields.io/badge/macOS-13%2B-black.svg" alt="macOS 13 or later">
 </p>
 
+<p align="center">
+  <a href="#what-it-is">Overview</a> ·
+  <a href="#install-on-macos">Install</a> ·
+  <a href="#opl-fleet-gateway-integration">Fleet Gateway</a> ·
+  <a href="#privacy-boundary">Privacy</a> ·
+  <a href="#documentation">Docs</a>
+</p>
+
 ![OPL Fleet Agent panel](docs/assets/opl-fleet-agent-panel.png)
 
 <table>
@@ -141,36 +149,20 @@ Windows currently monitors Codex only and also supports an accessible WSL UNC pa
 ### OPL Fleet Gateway integration
 
 [OPL Fleet Gateway](https://github.com/gaofeng21cn/opl-fleet-cockpit) combines aggregate Codex
-state from multiple computers with trusted-LAN network telemetry for browser and
-Android ambient displays.
+throughput from multiple computers with trusted-LAN telemetry for browser and Android ambient
+displays. On macOS, OPL Fleet Cockpit can discover and view your Mac directly on the local
+network without enabling Gateway pushes; in fleet mode, both macOS and Windows discover your
+Gateway automatically, generate a per-device key on first connection, and start signed pushes
+once you approve the six-digit pairing code (no shared token to copy, and integration can be
+disabled or configured anytime in Settings).
 
-On macOS, OPL Fleet Agent publishes the established protocol service name
-`_opl-fleet-agent._tcp.local` and a read-only local status endpoint so OPL Fleet Cockpit can
-display this Mac without enabling Gateway pushes. The Direct provider exposes
-aggregate TPS, active sessions, host CPU and network throughput, and the selected
-pet asset. Windows does not publish the Direct provider yet.
-
-For fleet mode, the Agent discovers `_ambient-ops._tcp.local` automatically. On first
-connection, the desktop app creates a local per-device key and opens the approval page.
-After the user verifies the six-digit code, signed pushes begin without copying a
-shared token.
-
-The private key stays in macOS Keychain or as current-user DPAPI ciphertext on Windows.
-OPL Fleet Gateway stores only the corresponding public key. Telemetry includes:
-
-- stable machine identity, machine name, and platform;
-- collection time and status;
-- aggregate `1m` and `5m` token counters;
-- active-session count; and
-- optional pet definition and activity state.
-
-Available aggregate CPU and network observations may also be included. Session
-identifiers, local paths, interface identities, addresses, prompts, responses,
-credentials, raw logs, and tool content are excluded. Gateway discovery is enabled
-by default on both desktops; signed pushes wait for device approval. Integration
-can be disabled or configured in Settings. See [Agent operations](docs/operations.md)
-for manual connections and [architecture](docs/architecture.md) for protocol and
-read-only ownership boundaries.
+Both local Direct reads and Gateway pushes share only allowlisted aggregates (machine label,
+collection status, `1m` and `5m` throughput counters, active sessions, optional host CPU and
+network totals, and selected pet state) — never prompts, replies, credentials, local paths,
+session IDs, or raw logs. For Bonjour/mDNS service names, Keychain/DPAPI private-key storage,
+the full telemetry field list, and manual endpoints, see
+[Agent operations](docs/operations.md#connect-a-desktop-to-fleet-gateway) and
+[architecture](docs/architecture.md).
 
 ### Privacy boundary
 
