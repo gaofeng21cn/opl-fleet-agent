@@ -15,7 +15,8 @@ let package = Package(
     .executable(name: "OPLFleetAgentProvider", targets: ["OPLFleetAgentProvider"]),
   ],
   dependencies: [
-    .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1")
+    .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
+    .package(url: "https://github.com/gaofeng21cn/opl-mac-menubar-kit", from: "0.1.0"),
   ],
   targets: [
     .target(name: "OPLFleetAgentCore"),
@@ -24,6 +25,7 @@ let package = Package(
       dependencies: [
         "OPLFleetAgentCore",
         .product(name: "Sparkle", package: "Sparkle"),
+        .product(name: "OPLMacMenuBarKit", package: "opl-mac-menubar-kit"),
       ],
       linkerSettings: [
         .unsafeFlags([

@@ -45,8 +45,9 @@ if grep -Fq 'brew upgrade --cask' "$ROOT_DIR/Sources/OPLFleetAgent/MonitorPanel.
   echo "MonitorPanel.swift must not replace in-app updates with a Homebrew CLI upgrade hint." >&2
   exit 1
 fi
-grep -Fq 'updater.checkForUpdates' "$ROOT_DIR/Sources/OPLFleetAgent/MonitorPanel.swift"
-grep -Fq 'SPUStandardUpdaterController' "$ROOT_DIR/Sources/OPLFleetAgent/AppUpdater.swift"
+grep -Fq 'opl-mac-menubar-kit' "$ROOT_DIR/Package.swift"
+grep -Fq 'OPLMenuBarFooter' "$ROOT_DIR/Sources/OPLFleetAgent/MonitorPanel.swift"
+grep -Fq 'OPLAppUpdater' "$ROOT_DIR/Sources/OPLFleetAgent/AppUpdater.swift"
 
 # 4. Packaging, verification, and release workflow must embed Sparkle and publish signed appcast.xml.
 grep -Fq 'Sparkle.framework' "$ROOT_DIR/scripts/build-app.sh"

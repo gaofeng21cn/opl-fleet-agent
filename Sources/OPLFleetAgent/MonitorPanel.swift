@@ -1,5 +1,6 @@
 import AppKit
 import OPLFleetAgentCore
+import OPLMacMenuBarKit
 import SwiftUI
 
 struct MonitorPanel: View {
@@ -24,36 +25,16 @@ struct MonitorPanel: View {
       Divider()
       footer
     }
-    .frame(width: 380)
+    .frame(width: OPLMenuBarStyle.defaultWidth)
     .fixedSize(horizontal: false, vertical: true)
   }
 
   private var header: some View {
-    HStack(spacing: 12) {
-      Image(nsImage: NSApplication.shared.applicationIconImage)
-        .resizable()
-        .interpolation(.high)
-        .frame(width: 32, height: 32)
-        .accessibilityHidden(true)
-
-      VStack(alignment: .leading, spacing: 4) {
-        Text(OPLFleetAgentProtocol.productName)
-          .font(.headline)
-
-        HStack(spacing: 6) {
-          Circle()
-            .fill(statusColor)
-            .frame(width: 7, height: 7)
-          Text(statusText)
-          Text("·")
-          Text(store.snapshot.generatedAt, style: .time)
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-      }
-
-      Spacer()
-
+    OPLMenuBarHeader(
+      title: OPLFleetAgentProtocol.productName,
+      subtitle: "\(statusText) · \(store.snapshot.generatedAt.formatted(date: .omitted, time: .shortened))",
+      statusColor: statusColor
+    ) {
       HStack(spacing: 4) {
         HeaderIconButton(
           systemName: "arrow.clockwise",
@@ -79,7 +60,6 @@ struct MonitorPanel: View {
         .help("打开会话目录")
       }
     }
-    .padding(16)
   }
 
   private var throughput: some View {
@@ -140,46 +120,18 @@ struct MonitorPanel: View {
   }
 
   private var sourcesSection: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Button {
-        withAnimation(.easeInOut(duration: 0.18)) {
-          sourcesExpanded.toggle()
+    OPLMenuBarCollapsibleSection(
+      title: "数据源",
+      systemImage: "square.stack.3d.up",
+      summary: sourcesSummaryText,
+      isExpanded: $sourcesExpanded
+    ) {
+      VStack(alignment: .leading, spacing: 10) {
+        ForEach(UsageSourceKind.allCases) { source in
+          sourceRow(for: source)
         }
-      } label: {
-        HStack(spacing: 8) {
-          Label("数据源", systemImage: "square.stack.3d.up")
-            .font(.subheadline.weight(.semibold))
-          Spacer()
-          Text(sourcesSummaryText)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .monospacedDigit()
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .layoutPriority(1)
-          Image(systemName: "chevron.right")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.tertiary)
-            .rotationEffect(.degrees(sourcesExpanded ? 90 : 0))
-        }
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel("数据源明细与开关")
-      .accessibilityValue(sourcesSummaryText)
-      .accessibilityHint(sourcesExpanded ? "收起数据源" : "展开数据源")
-
-      if sourcesExpanded {
-        VStack(alignment: .leading, spacing: 10) {
-          ForEach(UsageSourceKind.allCases) { source in
-            sourceRow(for: source)
-          }
-        }
-        .padding(.top, 12)
-        .transition(.opacity.combined(with: .move(edge: .top)))
       }
     }
-    .padding(16)
   }
 
   private func sourceRow(for source: UsageSourceKind) -> some View {
@@ -229,21 +181,13 @@ struct MonitorPanel: View {
   }
 
   private var footer: some View {
-    VStack(spacing: 10) {
-      if let updateVersion = updater.availableUpdateDisplayLabel {
-        HStack(spacing: 8) {
-          Label("发现新版本 \(updateVersion)", systemImage: "arrow.down.circle.fill")
-            .font(.caption.weight(.medium))
-            .foregroundStyle(Color.accentColor)
-            .lineLimit(1)
-          Spacer()
-          Button("立即更新", action: updater.checkForUpdates)
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-        }
-      }
-
-      HStack {
+    OPLMenuBarFooter(
+      updater: updater,
+      appName: OPLFleetAgentProtocol.productName,
+      errorMessage: store.settingsError,
+      onQuit: store.quit
+    ) {
+      HStack(spacing: 12) {
         Picker(
           "自动刷新",
           selection: Binding(
@@ -259,8 +203,6 @@ struct MonitorPanel: View {
         .controlSize(.small)
         .fixedSize()
 
-        Spacer()
-
         Toggle(
           "登录时启动",
           isOn: Binding(
@@ -270,87 +212,20 @@ struct MonitorPanel: View {
         )
         .toggleStyle(.switch)
         .controlSize(.small)
-
-        Spacer()
-
-        Button(action: store.quit) {
-          Image(systemName: "power")
-        }
-        .buttonStyle(.borderless)
-        .help("退出 OPL Fleet Agent")
       }
-
-      if let settingsError = store.settingsError {
-        Text(settingsError)
-          .font(.caption)
-          .foregroundStyle(.red)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }
-
-      HStack(spacing: 8) {
-        Text(appVersionLabel)
-          .monospacedDigit()
-          .foregroundStyle(.tertiary)
-
-        Spacer()
-
-        Button(action: updater.checkForUpdates) {
-          HStack(spacing: 4) {
-            Image(systemName: "arrow.down.circle")
-              .font(.system(size: 11, weight: .medium))
-            Text(updater.availableUpdateDisplayLabel == nil ? "检查更新" : "查看更新")
-          }
-        }
-        .buttonStyle(.borderless)
-        .foregroundStyle(updater.canCheckForUpdates ? .secondary : .tertiary)
-        .disabled(!updater.canCheckForUpdates)
-        .help(updater.isConfigured ? "检查应用更新" : "仅在打包安装后的应用内可用")
-      }
-      .font(.caption2)
-      .frame(maxWidth: .infinity, alignment: .leading)
     }
-    .padding(16)
   }
 
   private var settings: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Button {
-        withAnimation(.easeInOut(duration: 0.18)) {
-          settingsExpanded.toggle()
-        }
-      } label: {
-        HStack(spacing: 8) {
-          Label(OPLFleetAgentProtocol.gatewayShortName, systemImage: "display.2")
-            .font(.subheadline.weight(.semibold))
-          Spacer()
-          Circle()
-            .fill(ambientStatusColor)
-            .frame(width: 7, height: 7)
-          Text(store.ambientConnection.label)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .layoutPriority(1)
-          Image(systemName: "chevron.right")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.tertiary)
-            .rotationEffect(.degrees(settingsExpanded ? 90 : 0))
-        }
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel("\(OPLFleetAgentProtocol.gatewayShortName) 高级连接设置")
-      .accessibilityValue(store.ambientConnection.label)
-      .accessibilityHint(settingsExpanded ? "收起设置" : "展开设置")
-
-      if settingsExpanded {
-        ambientSettings
-          .padding(.top, 12)
-          .transition(.opacity.combined(with: .move(edge: .top)))
-      }
+    OPLMenuBarCollapsibleSection(
+      title: OPLFleetAgentProtocol.gatewayShortName,
+      systemImage: "display.2",
+      summary: store.ambientConnection.label,
+      statusColor: ambientStatusColor,
+      isExpanded: $settingsExpanded
+    ) {
+      ambientSettings
     }
-    .padding(16)
   }
 
   private var ambientSettings: some View {

@@ -1,3 +1,4 @@
+import OPLMacMenuBarKit
 import SwiftUI
 
 @main
@@ -18,32 +19,24 @@ struct OPLFleetAgentApp: App {
 
   var body: some Scene {
     MenuBarExtra {
-      menuBarPanel
+      MonitorPanel()
+        .environmentObject(store)
+        .environmentObject(updater)
+        .oplMenuBarSurface()
     } label: {
-      HStack(spacing: 4) {
-        Image(systemName: "waveform.path.ecg")
-        Text(store.menuBarTitle)
-          .monospacedDigit()
+      OPLMenuBarBadgedLabel(hasUpdate: updater.hasAvailableUpdate) {
+        HStack(spacing: 4) {
+          Image(systemName: "waveform.path.ecg")
+          Text(store.menuBarTitle)
+            .monospacedDigit()
+        }
       }
       .accessibilityLabel(
-        "Token throughput, \(store.selectedWindow.rawValue), \(store.menuBarTitle)")
+        updater.tooltip(
+          base: "Token throughput, \(store.selectedWindow.rawValue), \(store.menuBarTitle)"
+        )
+      )
     }
     .menuBarExtraStyle(.window)
-  }
-
-  @ViewBuilder
-  private var menuBarPanel: some View {
-    if #available(macOS 15.0, *) {
-      panelContent
-        .containerBackground(.regularMaterial, for: .window)
-    } else {
-      panelContent
-    }
-  }
-
-  private var panelContent: some View {
-    MonitorPanel()
-      .environmentObject(store)
-      .environmentObject(updater)
   }
 }

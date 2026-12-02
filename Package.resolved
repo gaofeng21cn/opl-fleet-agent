@@ -1,6 +1,15 @@
 {
-  "originHash" : "4abb3be64aaae9b466f7b866ea55cf178b85808e4dc99518b1aab0c1b8fe6f26",
+  "originHash" : "a0be2a7a09e62a03ffd7f16063d51da7fe6ca844a508bddd81447da686338215",
   "pins" : [
+    {
+      "identity" : "opl-mac-menubar-kit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/gaofeng21cn/opl-mac-menubar-kit",
+      "state" : {
+        "revision" : "ddb2b12bf3674ee5bdf21c398ade11a06fe601c8",
+        "version" : "0.1.0"
+      }
+    },
     {
       "identity" : "sparkle",
       "kind" : "remoteSourceControl",
