@@ -53,13 +53,4 @@ infer installed or published state from source tests or old release receipts.
 - Verify local links/assets and `git diff --check`. Judge currentness from
   source and contracts; do not add prose-keyword, heading, or length assertions.
 
-<!-- CODEGRAPH_START -->
-## CodeGraph
-
-- This repository uses the local `.codegraph/` index; it must remain Git ignored.
-- Prefer CodeGraph for symbol, caller, impact, and flow queries. Use `rg` for
-  literal text searches.
-- Run `codegraph init .` or `codegraph sync .` when the index is missing or stale.
-<!-- CODEGRAPH_END -->
-
 - Write new GitHub-visible text in English: commit subjects and bodies, pull request and issue titles and bodies, comments, and release notes. Product names, code identifiers, paths, commands, and verbatim quotations are excepted. When replying to an issue, pull request, or comment written by someone else, reply in that author language instead of converting the thread to English; commits already recorded in another language stay in history as they are.
