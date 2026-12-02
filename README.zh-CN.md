@@ -145,8 +145,8 @@ Windows 桌面端均会自动发现局域网内的 Gateway、在首次连接时�
 批准后开始签名上报（无需手动复制共享令牌，也可随时在设置中停用或配置）。
 
 无论是局域网直连还是 Gateway 上报，都只发送允许清单内的汇总指标（机器标签、采集状态、
-`1 分钟 / 5 分钟` 吞吐计数、活跃会话数、可选的主机 CPU/网络汇总与宠物状态），绝不包含提示词、
-回复正文、凭据、本地路径、会话标识或原始日志。关于 Bonjour/mDNS 服务名、Keychain/DPAPI
+`1 分钟 / 5 分钟` 吞吐计数、活跃会话数、可选的允许清单内多 Harness 汇总与主机 CPU/内存/网络汇总、
+以及宠物状态），绝不包含提示词、回复正文、凭据、本地路径、会话标识或原始日志。关于 Bonjour/mDNS 服务名、Keychain/DPAPI
 私钥存储、完整上报字段与手工连接方式，请参阅[Agent 运维](docs/operations.md#connect-a-desktop-to-fleet-gateway)与[架构](docs/architecture.md)。
 
 ### 隐私边界

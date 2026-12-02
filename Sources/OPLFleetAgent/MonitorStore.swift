@@ -50,6 +50,8 @@ final class MonitorStore: ObservableObject {
   private var latestObservation: AmbientOpsMachineObservation?
   private var directServer: AmbientOpsDirectServer?
   private var hostTelemetry = HostTelemetrySampler()
+  private let crommaSessionCounter = CrommaCodeSessionCounter(
+    sessionsFileURL: CrommaCodeSessionCounter.defaultSessionsFileURL())
   private var ambientPetTracker = AmbientOpsPetTracker()
   private static let selectedWindowDefaultsKey = "selectedMetricWindow"
   private static let refreshCadenceDefaultsKey = "refreshCadenceSeconds"
@@ -262,13 +264,21 @@ final class MonitorStore: ObservableObject {
         ambientPetTracker.snapshot(definition: $0.definition, usage: multi.combined)
       }
       let networkTelemetry = await observationStore.currentNetwork()
+      let crommaActive = crommaSessionCounter.activeSessionsByHarness(
+        now: multi.combined.generatedAt)
+      let harnesses = AmbientOpsAgentSnapshot.harnessesBreakdown(
+        from: multi,
+        crommaActiveByHarness: crommaActive
+      )
       let payload = AmbientOpsAgentSnapshot(
         usage: multi.combined,
         identity: identity,
         fallback: lastObservedSnapshot,
         cpuPercent: hostTelemetry.sampleCPUPercent(),
+        memoryPercent: hostTelemetry.sampleMemoryPercent(),
         network: networkTelemetry,
-        pet: pet
+        pet: pet,
+        harnesses: harnesses
       )
       let observation = AmbientOpsMachineObservation(
         identity: identity,

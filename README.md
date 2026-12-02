@@ -157,9 +157,9 @@ once you approve the six-digit pairing code (no shared token to copy, and integr
 disabled or configured anytime in Settings).
 
 Both local Direct reads and Gateway pushes share only allowlisted aggregates (machine label,
-collection status, `1m` and `5m` throughput counters, active sessions, optional host CPU and
-network totals, and selected pet state) — never prompts, replies, credentials, local paths,
-session IDs, or raw logs. For Bonjour/mDNS service names, Keychain/DPAPI private-key storage,
+collection status, `1m` and `5m` throughput counters, active sessions, optional allowlisted
+per-harness aggregates, host CPU/memory/network totals, and selected pet state) — never prompts,
+replies, credentials, local paths, session IDs, or raw logs. For Bonjour/mDNS service names, Keychain/DPAPI private-key storage,
 the full telemetry field list, and manual endpoints, see
 [Agent operations](docs/operations.md#connect-a-desktop-to-fleet-gateway) and
 [architecture](docs/architecture.md).

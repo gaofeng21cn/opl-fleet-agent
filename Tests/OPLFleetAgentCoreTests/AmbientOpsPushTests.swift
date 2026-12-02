@@ -390,6 +390,156 @@ final class AmbientOpsPushTests: XCTestCase {
     XCTAssertEqual(methods, ["POST", "PUT", "POST", "PUT"])
   }
 
+  func testIncludesMemoryPercentAndStrictHarnessesWhenProvided() throws {
+    let identity = try AmbientOpsMachineIdentity(
+      machineID: "primary-mac",
+      machineName: "Primary Mac",
+      platform: "macOS"
+    )
+    let codexSnap = usageSnapshot(status: .ready)
+    let multi = MultiSourceUsageSnapshot(
+      combined: codexSnap,
+      sources: [
+        UsageSourceBreakdown(source: .codex, enabled: true, snapshot: codexSnap),
+        UsageSourceBreakdown(source: .antigravity, enabled: true, snapshot: .empty(at: codexSnap.generatedAt, status: .ready)),
+      ]
+    )
+    let harnesses = try XCTUnwrap(
+      AmbientOpsAgentSnapshot.harnessesBreakdown(
+        from: multi,
+        crommaActiveByHarness: ["codex": 1, "claude": 2, "unsupported": 5]
+      )
+    )
+    XCTAssertEqual(harnesses["codex"], AmbientOpsHarnessMetrics(tps: 10, activeSessions: 3, requests: 2))
+    XCTAssertEqual(harnesses["claude"], AmbientOpsHarnessMetrics(tps: 0, activeSessions: 2, requests: 0))
+    XCTAssertEqual(harnesses["cromma_bees"], AmbientOpsHarnessMetrics(tps: 0, activeSessions: 3, requests: 0))
+    XCTAssertNil(harnesses["unsupported"])
+
+    let payload = AmbientOpsAgentSnapshot(
+      usage: codexSnap,
+      identity: identity,
+      memoryPercent: 58.4,
+      harnesses: harnesses
+    )
+    let data = try JSONEncoder().encode(payload)
+    let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    XCTAssertEqual(try XCTUnwrap(object["memoryPercent"] as? Double), 58.4, accuracy: 0.001)
+    let encodedHarnesses = try XCTUnwrap(object["harnesses"] as? [String: [String: Any]])
+    let encodedCodex = try XCTUnwrap(encodedHarnesses["codex"])
+    XCTAssertEqual(
+      Set(encodedCodex.keys),
+      ["tps", "activeSessions", "requests"]
+    )
+  }
+
+  func testCollectionFailureRetainsMemoryAndHarnesses() throws {
+    let identity = try AmbientOpsMachineIdentity(
+      machineID: "primary-mac",
+      machineName: "Primary Mac",
+      platform: "macOS"
+    )
+    let live = AmbientOpsAgentSnapshot(
+      usage: usageSnapshot(status: .ready),
+      identity: identity,
+      cpuPercent: 31,
+      memoryPercent: 62.5,
+      harnesses: ["codex": AmbientOpsHarnessMetrics(tps: 10, activeSessions: 3, requests: 2)]
+    )
+    let failed = AmbientOpsAgentSnapshot(
+      usage: usageSnapshot(status: .readFailed),
+      identity: identity,
+      fallback: live
+    )
+
+    XCTAssertEqual(failed.memoryPercent, 62.5)
+    XCTAssertEqual(failed.harnesses, live.harnesses)
+  }
+
+  func testPushRetriesOnceWithoutHarnessesOnLegacyGateway400() async throws {
+    let identity = try AmbientOpsMachineIdentity(
+      machineID: "primary",
+      machineName: "Primary",
+      platform: "macOS"
+    )
+    let request = try AmbientOpsPushRequest(
+      endpoint: XCTUnwrap(URL(string: "https://ops.example.test")),
+      token: "test-token",
+      identity: identity
+    )
+    let recorder = URLRequestRecorder()
+    let client = AmbientOpsPushClient(request: request) { urlRequest in
+      await recorder.append(urlRequest)
+      let count = await recorder.count
+      if count == 1 {
+        return (
+          Data(#"{"error":"Snapshot payload contains unknown fields: harnesses"}"#.utf8),
+          HTTPURLResponse(
+            url: urlRequest.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!
+        )
+      }
+      return (
+        Data(#"{"missingPetAssets":[]}"#.utf8),
+        HTTPURLResponse(
+          url: urlRequest.url!, statusCode: 202, httpVersion: nil, headerFields: nil)!
+      )
+    }
+
+    let snapshot = AmbientOpsAgentSnapshot(
+      usage: usageSnapshot(status: .ready),
+      identity: identity,
+      memoryPercent: 48.0,
+      harnesses: ["codex": AmbientOpsHarnessMetrics(tps: 10, activeSessions: 3, requests: 2)]
+    )
+    try await client.push(snapshot)
+
+    let requests = await recorder.requests
+    XCTAssertEqual(requests.count, 2)
+    let firstBody = try XCTUnwrap(requests[0].httpBody)
+    let secondBody = try XCTUnwrap(requests[1].httpBody)
+    let firstJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: firstBody) as? [String: Any])
+    let secondJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: secondBody) as? [String: Any])
+    XCTAssertNotNil(firstJSON["harnesses"])
+    XCTAssertNil(secondJSON["harnesses"])
+    XCTAssertEqual(secondJSON["memoryPercent"] as? Double, 48.0)
+  }
+
+  func testPushDoesNotRetryUnrelated400() async throws {
+    let identity = try AmbientOpsMachineIdentity(
+      machineID: "primary",
+      machineName: "Primary",
+      platform: "macOS"
+    )
+    let request = try AmbientOpsPushRequest(
+      endpoint: XCTUnwrap(URL(string: "https://ops.example.test")),
+      token: "test-token",
+      identity: identity
+    )
+    let recorder = URLRequestRecorder()
+    let client = AmbientOpsPushClient(request: request) { urlRequest in
+      await recorder.append(urlRequest)
+      return (
+        Data(#"{"error":"Invalid machine timestamp"}"#.utf8),
+        HTTPURLResponse(
+          url: urlRequest.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!
+      )
+    }
+
+    do {
+      try await client.push(
+        AmbientOpsAgentSnapshot(
+          usage: usageSnapshot(status: .ready),
+          identity: identity,
+          harnesses: ["codex": AmbientOpsHarnessMetrics(tps: 10, activeSessions: 3, requests: 2)]
+        )
+      )
+      XCTFail("Expected AmbientOpsPushError.server(400)")
+    } catch let error as AmbientOpsPushError {
+      XCTAssertEqual(error, .server(400))
+    }
+    let count = await recorder.count
+    XCTAssertEqual(count, 1)
+  }
+
   private func webP(payload: Data) -> Data {
     var data = Data("RIFF".utf8)
     var size = UInt32(payload.count + 4).littleEndian

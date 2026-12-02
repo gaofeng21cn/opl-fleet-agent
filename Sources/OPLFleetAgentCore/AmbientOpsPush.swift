@@ -185,6 +185,18 @@ public struct AmbientOpsPetTracker: Sendable {
   }
 }
 
+public struct AmbientOpsHarnessMetrics: Codable, Equatable, Sendable {
+  public let tps: Double
+  public let activeSessions: Int
+  public let requests: Int
+
+  public init(tps: Double, activeSessions: Int, requests: Int) {
+    self.tps = max(0, tps)
+    self.activeSessions = max(0, activeSessions)
+    self.requests = max(0, requests)
+  }
+}
+
 public struct AmbientOpsAgentSnapshot: Codable, Equatable, Sendable {
   public let schemaVersion: Int
   public let machineName: String
@@ -196,17 +208,32 @@ public struct AmbientOpsAgentSnapshot: Codable, Equatable, Sendable {
   public let fiveMinutes: AmbientOpsWindowSnapshot
   public let activeSessions: Int
   public let cpuPercent: Double?
+  public let memoryPercent: Double?
   public let network: HostNetworkTelemetry?
   public let pet: AmbientOpsPetSnapshot?
+  public let harnesses: [String: AmbientOpsHarnessMetrics]?
   public let oplFleet: OPLFleetAgentEnvelope?
+
+  public static let allowedHarnessKeys: Set<String> = [
+    "codex",
+    "antigravity",
+    "claude",
+    "gemini",
+    "opencode",
+    "cursor",
+    "cromma_bees",
+    "other",
+  ]
 
   public init(
     usage: UsageSnapshot,
     identity: AmbientOpsMachineIdentity,
     fallback: AmbientOpsAgentSnapshot? = nil,
     cpuPercent: Double? = nil,
+    memoryPercent: Double? = nil,
     network: HostNetworkTelemetry? = nil,
-    pet: AmbientOpsPetSnapshot? = nil
+    pet: AmbientOpsPetSnapshot? = nil,
+    harnesses: [String: AmbientOpsHarnessMetrics]? = nil
   ) {
     schemaVersion = 3
     machineName = identity.machineName
@@ -214,8 +241,10 @@ public struct AmbientOpsAgentSnapshot: Codable, Equatable, Sendable {
     generatedAt = usage.generatedAt
     activeSessions = usage.status == .ready ? usage.activeSessions : fallback?.activeSessions ?? 0
     self.cpuPercent = usage.status == .ready ? cpuPercent : fallback?.cpuPercent
+    self.memoryPercent = usage.status == .ready ? memoryPercent : fallback?.memoryPercent
     self.network = usage.status == .ready ? network : fallback?.network
     self.pet = pet
+    self.harnesses = usage.status == .ready ? harnesses : fallback?.harnesses
     oplFleet = OPLFleetAgentEnvelope(stableNodeID: identity.machineID)
 
     if usage.status == .ready {
@@ -229,6 +258,109 @@ public struct AmbientOpsAgentSnapshot: Codable, Equatable, Sendable {
       oneMinute = fallback?.oneMinute ?? AmbientOpsWindowSnapshot(metrics: usage.oneMinute)
       fiveMinutes = fallback?.fiveMinutes ?? AmbientOpsWindowSnapshot(metrics: usage.fiveMinutes)
     }
+  }
+
+  private init(
+    schemaVersion: Int,
+    machineName: String,
+    platform: String,
+    generatedAt: Date,
+    status: String,
+    error: String?,
+    oneMinute: AmbientOpsWindowSnapshot,
+    fiveMinutes: AmbientOpsWindowSnapshot,
+    activeSessions: Int,
+    cpuPercent: Double?,
+    memoryPercent: Double?,
+    network: HostNetworkTelemetry?,
+    pet: AmbientOpsPetSnapshot?,
+    harnesses: [String: AmbientOpsHarnessMetrics]?,
+    oplFleet: OPLFleetAgentEnvelope?
+  ) {
+    self.schemaVersion = schemaVersion
+    self.machineName = machineName
+    self.platform = platform
+    self.generatedAt = generatedAt
+    self.status = status
+    self.error = error
+    self.oneMinute = oneMinute
+    self.fiveMinutes = fiveMinutes
+    self.activeSessions = activeSessions
+    self.cpuPercent = cpuPercent
+    self.memoryPercent = memoryPercent
+    self.network = network
+    self.pet = pet
+    self.harnesses = harnesses
+    self.oplFleet = oplFleet
+  }
+
+  public func withoutHarnesses() -> AmbientOpsAgentSnapshot {
+    AmbientOpsAgentSnapshot(
+      schemaVersion: schemaVersion,
+      machineName: machineName,
+      platform: platform,
+      generatedAt: generatedAt,
+      status: status,
+      error: error,
+      oneMinute: oneMinute,
+      fiveMinutes: fiveMinutes,
+      activeSessions: activeSessions,
+      cpuPercent: cpuPercent,
+      memoryPercent: memoryPercent,
+      network: network,
+      pet: pet,
+      harnesses: nil,
+      oplFleet: oplFleet
+    )
+  }
+
+  public static func harnessesBreakdown(
+    from multi: MultiSourceUsageSnapshot,
+    crommaActiveByHarness: [String: Int] = [:]
+  ) -> [String: AmbientOpsHarnessMetrics]? {
+    var result: [String: AmbientOpsHarnessMetrics] = [:]
+    for breakdown in multi.sources where breakdown.enabled && breakdown.snapshot.status == .ready {
+      let snap = breakdown.snapshot
+      let tps = max(0, snap.oneMinute.tokensPerSecond)
+      let sessions = max(0, snap.activeSessions)
+      let requests = max(0, snap.oneMinute.requestCount)
+      if tps > 0 || sessions > 0 || requests > 0 {
+        result[breakdown.source.rawValue] = AmbientOpsHarnessMetrics(
+          tps: tps,
+          activeSessions: sessions,
+          requests: requests
+        )
+      }
+    }
+
+    var totalCrommaActive = 0
+    for (key, rawCount) in crommaActiveByHarness {
+      guard rawCount > 0, allowedHarnessKeys.contains(key) else { continue }
+      totalCrommaActive += rawCount
+      if let existing = result[key] {
+        result[key] = AmbientOpsHarnessMetrics(
+          tps: existing.tps,
+          activeSessions: max(existing.activeSessions, rawCount),
+          requests: existing.requests
+        )
+      } else {
+        result[key] = AmbientOpsHarnessMetrics(
+          tps: 0,
+          activeSessions: rawCount,
+          requests: 0
+        )
+      }
+    }
+
+    if totalCrommaActive >= 2 && result["cromma_bees"] == nil {
+      result["cromma_bees"] = AmbientOpsHarnessMetrics(
+        tps: 0,
+        activeSessions: totalCrommaActive,
+        requests: 0
+      )
+    }
+
+    return result.isEmpty ? nil : result
   }
 
   private static func errorMessage(for status: CollectionStatus) -> String {
@@ -369,13 +501,19 @@ public struct AmbientOpsPushClient: Sendable {
     _ snapshot: AmbientOpsAgentSnapshot,
     petAsset: AmbientOpsPetAsset? = nil
   ) async throws {
-    try await push(snapshot, petAsset: petAsset, retryUploadConflict: true)
+    try await push(
+      snapshot,
+      petAsset: petAsset,
+      retryUploadConflict: true,
+      retryWithoutHarnesses: true
+    )
   }
 
   private func push(
     _ snapshot: AmbientOpsAgentSnapshot,
     petAsset: AmbientOpsPetAsset?,
-    retryUploadConflict: Bool
+    retryUploadConflict: Bool,
+    retryWithoutHarnesses: Bool
   ) async throws {
     let (responseData, response) = try await transport(
       snapshotRequest(snapshot))
@@ -383,6 +521,20 @@ public struct AmbientOpsPushClient: Sendable {
       throw AmbientOpsPushError.invalidResponse
     }
     guard httpResponse.statusCode == 202 else {
+      if httpResponse.statusCode == 400,
+        retryWithoutHarnesses,
+        snapshot.harnesses != nil,
+        String(data: responseData, encoding: .utf8)?
+          .localizedCaseInsensitiveContains("harnesses") == true
+      {
+        try await push(
+          snapshot.withoutHarnesses(),
+          petAsset: petAsset,
+          retryUploadConflict: retryUploadConflict,
+          retryWithoutHarnesses: false
+        )
+        return
+      }
       throw AmbientOpsPushError.server(httpResponse.statusCode)
     }
 
@@ -409,7 +561,12 @@ public struct AmbientOpsPushClient: Sendable {
       throw AmbientOpsPushError.invalidResponse
     }
     if uploadHTTPResponse.statusCode == 409, retryUploadConflict {
-      try await push(snapshot, petAsset: petAsset, retryUploadConflict: false)
+      try await push(
+        snapshot,
+        petAsset: petAsset,
+        retryUploadConflict: false,
+        retryWithoutHarnesses: retryWithoutHarnesses
+      )
       return
     }
     guard uploadHTTPResponse.statusCode == 201 || uploadHTTPResponse.statusCode == 204 else {
