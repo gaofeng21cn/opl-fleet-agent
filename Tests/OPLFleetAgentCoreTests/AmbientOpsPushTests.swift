@@ -401,7 +401,9 @@ final class AmbientOpsPushTests: XCTestCase {
       combined: codexSnap,
       sources: [
         UsageSourceBreakdown(source: .codex, enabled: true, snapshot: codexSnap),
-        UsageSourceBreakdown(source: .antigravity, enabled: true, snapshot: .empty(at: codexSnap.generatedAt, status: .ready)),
+        UsageSourceBreakdown(
+          source: .antigravity, enabled: true,
+          snapshot: .empty(at: codexSnap.generatedAt, status: .ready)),
       ]
     )
     let harnesses = try XCTUnwrap(
@@ -410,9 +412,12 @@ final class AmbientOpsPushTests: XCTestCase {
         crommaActiveByHarness: ["codex": 1, "claude": 2, "unsupported": 5]
       )
     )
-    XCTAssertEqual(harnesses["codex"], AmbientOpsHarnessMetrics(tps: 10, activeSessions: 3, requests: 2))
-    XCTAssertEqual(harnesses["claude"], AmbientOpsHarnessMetrics(tps: 0, activeSessions: 2, requests: 0))
-    XCTAssertEqual(harnesses["cromma_bees"], AmbientOpsHarnessMetrics(tps: 0, activeSessions: 3, requests: 0))
+    XCTAssertEqual(
+      harnesses["codex"], AmbientOpsHarnessMetrics(tps: 10, activeSessions: 3, requests: 2))
+    XCTAssertEqual(
+      harnesses["claude"], AmbientOpsHarnessMetrics(tps: 0, activeSessions: 2, requests: 0))
+    XCTAssertEqual(
+      harnesses["cromma_bees"], AmbientOpsHarnessMetrics(tps: 0, activeSessions: 3, requests: 0))
     XCTAssertNil(harnesses["unsupported"])
 
     let payload = AmbientOpsAgentSnapshot(

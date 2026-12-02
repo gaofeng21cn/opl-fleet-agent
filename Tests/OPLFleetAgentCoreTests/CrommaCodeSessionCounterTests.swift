@@ -87,11 +87,13 @@ final class CrommaCodeSessionCounterTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: tempDir) }
 
     let missingURL = tempDir.appendingPathComponent("missing.json")
-    XCTAssertEqual(CrommaCodeSessionCounter(sessionsFileURL: missingURL).activeSessionsByHarness(), [:])
+    XCTAssertEqual(
+      CrommaCodeSessionCounter(sessionsFileURL: missingURL).activeSessionsByHarness(), [:])
 
     let corruptURL = tempDir.appendingPathComponent("corrupt.json")
     try Data("{bad-json".utf8).write(to: corruptURL)
-    XCTAssertEqual(CrommaCodeSessionCounter(sessionsFileURL: corruptURL).activeSessionsByHarness(), [:])
+    XCTAssertEqual(
+      CrommaCodeSessionCounter(sessionsFileURL: corruptURL).activeSessionsByHarness(), [:])
   }
 
   func testDefaultSessionsFileURLHonorsCrommaCodeHomeEnvironment() {
