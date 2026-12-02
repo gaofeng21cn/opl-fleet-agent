@@ -51,6 +51,37 @@ public struct HostTelemetrySampler: Sendable {
     let busy = Double(totalDelta - idleDelta) / Double(totalDelta) * 100
     return min(100, max(0, busy))
   }
+
+  public func sampleMemoryPercent() -> Double? {
+    #if os(macOS)
+      let totalBytes = ProcessInfo.processInfo.physicalMemory
+      var pageSize: vm_size_t = 0
+      guard host_page_size(mach_host_self(), &pageSize) == KERN_SUCCESS else { return nil }
+      var vmStats = vm_statistics64_data_t()
+      var count = mach_msg_type_number_t(
+        MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride)
+      let result = withUnsafeMutablePointer(to: &vmStats) { pointer in
+        pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { rebound in
+          host_statistics64(mach_host_self(), HOST_VM_INFO64, rebound, &count)
+        }
+      }
+      guard result == KERN_SUCCESS else { return nil }
+      let usedPages =
+        UInt64(vmStats.active_count)
+        &+ UInt64(vmStats.wire_count)
+        &+ UInt64(vmStats.compressor_page_count)
+      let usedBytes = usedPages &* UInt64(pageSize)
+      return Self.memoryPercent(usedBytes: usedBytes, totalBytes: totalBytes)
+    #else
+      return nil
+    #endif
+  }
+
+  static func memoryPercent(usedBytes: UInt64, totalBytes: UInt64) -> Double? {
+    guard totalBytes > 0 else { return nil }
+    let used = Double(usedBytes) / Double(totalBytes) * 100
+    return min(100, max(0, used))
+  }
 }
 
 public struct HostNetworkTelemetry: Codable, Equatable, Sendable {

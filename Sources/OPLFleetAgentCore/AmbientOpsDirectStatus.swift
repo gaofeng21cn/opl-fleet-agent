@@ -108,6 +108,7 @@ public struct AmbientOpsDirectStatus: Codable, Equatable, Sendable {
     public let machineCount: Double
     public let liveMachineCount: Double
     public let staleMachineCount: Double
+    public let harnesses: [String: AmbientOpsHarnessMetrics]?
   }
 
   public struct Machine: Codable, Equatable, Sendable {
@@ -128,6 +129,7 @@ public struct AmbientOpsDirectStatus: Codable, Equatable, Sendable {
     public let ageSeconds: Double
     public let cachePercent: Double
     public let loadVisualState: AmbientOpsLoadVisualState
+    public let harnesses: [String: AmbientOpsHarnessMetrics]?
   }
 
   public struct Pet: Codable, Equatable, Sendable {
@@ -286,12 +288,13 @@ public enum AmbientOpsDirectStatusBuilder {
       fiveMinutes: snapshot.fiveMinutes,
       activeSessions: Double(snapshot.activeSessions),
       cpuPercent: snapshot.cpuPercent,
-      memoryPercent: nil,
+      memoryPercent: snapshot.memoryPercent,
       pet: pet,
       status: live ? "live" : "error",
       ageSeconds: max(0, now.timeIntervalSince(snapshot.generatedAt).rounded()),
       cachePercent: cachePercent,
-      loadVisualState: visual
+      loadVisualState: visual,
+      harnesses: snapshot.harnesses
     )
     let providerID = "opl-fleet-agent-\(identity.machineID)"
     let status = live ? "live" : "error"
@@ -345,11 +348,12 @@ public enum AmbientOpsDirectStatusBuilder {
         activeSessions: Double(snapshot.activeSessions),
         cpuPercent: snapshot.cpuPercent,
         cpuReportedMachineCount: snapshot.cpuPercent == nil ? 0 : 1,
-        memoryPercent: nil,
-        memoryReportedMachineCount: 0,
+        memoryPercent: snapshot.memoryPercent,
+        memoryReportedMachineCount: snapshot.memoryPercent == nil ? 0 : 1,
         machineCount: 1,
         liveMachineCount: live ? 1 : 0,
-        staleMachineCount: 0
+        staleMachineCount: 0,
+        harnesses: snapshot.harnesses
       ),
       machines: [machine]
     )

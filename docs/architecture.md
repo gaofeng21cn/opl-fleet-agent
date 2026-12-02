@@ -137,7 +137,8 @@ assets on the LAN, independently of Gateway push settings. When the macOS host
 name or resolved node ID changes at runtime, the Direct server dynamically
 republishes its Bonjour service name and TXT metadata (`id`, `name`). Windows has
 Direct status models but does not publish a Direct server. The Direct projection
-includes token rates, session count, available host CPU/network telemetry, and
+includes token rates, session count, available host CPU/memory/network telemetry,
+allowlisted per-harness breakdowns (`harnesses`), and
 the selected pet. It has no persistent network history or dispatch endpoint.
 
 Desktop Gateway discovery is enabled by default and can be disabled in Settings.
@@ -157,11 +158,16 @@ settings. Configuration belongs in [operations](operations.md).
 [AmbientOpsPush.swift](../Sources/OPLFleetAgentCore/AmbientOpsPush.swift) and its
 Windows equivalent define the outbound fields: stable machine identity and
 labels, time/status, one- and five-minute token/request aggregates, active
-sessions, optional aggregate CPU/network observations, pet state/assets, and
-the `oplFleet` envelope. Session identities, file paths, interface identities,
-addresses, credentials, raw logs, prompts, responses, and tool bodies are excluded.
-On collection failure, Gateway snapshots retain available last-successful
-aggregates with error status. Transport retry does not block local collection.
+sessions, optional aggregate CPU/memory/network observations (`HostTelemetrySampler.sampleMemoryPercent()`),
+optional allowlisted per-harness aggregates (`harnesses` combining Codex/Antigravity source
+breakdowns and privacy-strict [CrommaCodeSessionCounter](../Sources/OPLFleetAgentCore/CrommaCodeSessionCounter.swift)
+counts that decode only `agent` and `updated`), pet state/assets, and
+the `oplFleet` envelope. Older Gateways that reject `harnesses` with HTTP 400 trigger a single
+automatic retry omitting `harnesses` while retaining `memoryPercent` and core counters. Session
+identities, file paths, interface identities, addresses, credentials, raw logs, prompts,
+responses, and tool bodies are excluded. On collection failure, Gateway snapshots retain
+available last-successful aggregates (including `memoryPercent` and `harnesses`) with error
+status. Transport retry does not block local collection.
 
 OPL Fleet Cockpit owns display composition; its OPL Fleet Gateway receives and
 projects telemetry. Neither is a scheduler by virtue of this integration.

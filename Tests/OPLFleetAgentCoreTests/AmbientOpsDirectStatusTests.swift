@@ -183,4 +183,36 @@ struct AmbientOpsDirectStatusTests {
     #expect(!json.localizedCaseInsensitiveContains("sessionId"))
     #expect(!json.localizedCaseInsensitiveContains("sessionsRoot"))
   }
+
+  @Test
+  func directStatusPropagatesMemoryPercentAndHarnesses() throws {
+    let now = Date(timeIntervalSince1970: 1_000)
+    let identity = try AmbientOpsMachineIdentity(
+      machineID: "studio",
+      machineName: "Studio",
+      platform: "macOS"
+    )
+    let harnesses = [
+      "codex": AmbientOpsHarnessMetrics(tps: 42.5, activeSessions: 2, requests: 4),
+      "claude": AmbientOpsHarnessMetrics(tps: 0, activeSessions: 1, requests: 0),
+    ]
+    let snapshot = AmbientOpsAgentSnapshot(
+      usage: UsageSnapshot.empty(at: now, status: .ready),
+      identity: identity,
+      cpuPercent: 36,
+      memoryPercent: 67.5,
+      harnesses: harnesses
+    )
+    let status = AmbientOpsDirectStatusBuilder.build(
+      observation: .init(identity: identity, snapshot: snapshot, petAsset: nil),
+      serverVersion: "1.2.3",
+      now: now
+    )
+
+    #expect(status.codex.memoryPercent == 67.5)
+    #expect(status.codex.memoryReportedMachineCount == 1)
+    #expect(status.codex.harnesses == harnesses)
+    #expect(status.machines[0].memoryPercent == 67.5)
+    #expect(status.machines[0].harnesses == harnesses)
+  }
 }

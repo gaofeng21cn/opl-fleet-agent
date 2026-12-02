@@ -35,6 +35,8 @@ struct OPLFleetAgentHeadlessCommand {
     defer { networkTelemetryTask.cancel() }
     var lastSuccessfulSnapshot: AmbientOpsAgentSnapshot?
     var hostTelemetry = HostTelemetrySampler()
+    let crommaSessionCounter = CrommaCodeSessionCounter(
+      sessionsFileURL: CrommaCodeSessionCounter.defaultSessionsFileURL())
     var petTracker = AmbientOpsPetTracker()
     var consecutiveFailures = 0
     var discoveredServices: [AmbientOpsService] = []
@@ -43,20 +45,27 @@ struct OPLFleetAgentHeadlessCommand {
       preferredInstanceID: configuration.preferredInstanceID)
 
     repeat {
-      let usage = await scanner.refresh().combined
+      let multi = await scanner.refresh()
+      let usage = multi.combined
       let petAsset =
         configuration.petEnabled ? await petCatalog.currentAsset() : nil
       let pet = petAsset.map {
         petTracker.snapshot(definition: $0.definition, usage: usage)
       }
       let networkTelemetry = await networkTelemetryStore.currentNetwork()
+      let harnesses = AmbientOpsAgentSnapshot.harnessesBreakdown(
+        from: multi,
+        crommaActiveByHarness: crommaSessionCounter.activeSessionsByHarness(now: usage.generatedAt)
+      )
       let snapshot = AmbientOpsAgentSnapshot(
         usage: usage,
         identity: configuration.identity,
         fallback: lastSuccessfulSnapshot,
         cpuPercent: hostTelemetry.sampleCPUPercent(),
+        memoryPercent: hostTelemetry.sampleMemoryPercent(),
         network: networkTelemetry,
-        pet: pet
+        pet: pet,
+        harnesses: harnesses
       )
       if usage.status == .ready {
         lastSuccessfulSnapshot = snapshot

@@ -55,4 +55,28 @@ final class HostTelemetryTests: XCTestCase {
       )
     )
   }
+
+  func testMemoryPercentCalculationsAndClamping() throws {
+    XCTAssertNil(HostTelemetrySampler.memoryPercent(usedBytes: 1_024, totalBytes: 0))
+    XCTAssertEqual(
+      try XCTUnwrap(
+        HostTelemetrySampler.memoryPercent(usedBytes: 4_000, totalBytes: 16_000)),
+      25,
+      accuracy: 0.001
+    )
+    XCTAssertEqual(
+      try XCTUnwrap(
+        HostTelemetrySampler.memoryPercent(usedBytes: 32_000, totalBytes: 16_000)),
+      100,
+      accuracy: 0.001
+    )
+  }
+
+  func testSamplesLiveHostMemoryPercentInValidRangeOnMacOS() throws {
+    #if os(macOS)
+      let memory = try XCTUnwrap(HostTelemetrySampler().sampleMemoryPercent())
+      XCTAssertGreaterThan(memory, 0)
+      XCTAssertLessThanOrEqual(memory, 100)
+    #endif
+  }
 }
