@@ -50,8 +50,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         dashboard = new DashboardFormSlot(CreateDashboard);
 
         trayMenu = new ContextMenuStrip();
-        trayMenu.Items.Add("打开", null, (_, _) => ShowDashboard());
-        trayMenu.Items.Add("刷新", null, async (_, _) => await RefreshAsync(forcePush: true));
+        trayMenu.Items.Add("打开主面板", null, (_, _) => ShowDashboard());
+        trayMenu.Items.Add("立即刷新", null, async (_, _) => await RefreshAsync(forcePush: true));
         trayMenu.Items.Add("打开 Codex 会话目录", null, (_, _) => OpenSessionsDirectory());
         updateMenuItem = new ToolStripMenuItem("检查更新");
         updateMenuItem.Click += (_, _) => updateManager.CheckForUpdatesWithUi();
@@ -59,8 +59,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
         trayMenu.Items.Add("设置", null, (_, _) => ShowSettings());
         trayMenu.Items.Add(new ToolStripSeparator());
         trayMenu.Items.Add("退出", null, (_, _) => ExitThread());
-        applicationIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath)
-            ?? (Icon)SystemIcons.Application.Clone();
+        ModernContextMenu.Apply(trayMenu);
+
+        applicationIcon = AppIcons.CreateSmallIcon();
         trayIcon = new NotifyIcon
         {
             Icon = applicationIcon,
@@ -78,6 +79,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         trayIcon.DoubleClick += (_, _) => ShowDashboard();
         taskbarReadout = new TaskbarReadoutForm(trayMenu);
         taskbarReadout.OpenRequested += (_, _) => ShowDashboard();
+        taskbarReadout.VisibilityStateChanged += (_, _) => UpdateTrayRateIcon(lastSnapshot);
         taskbarReadout.Start();
 
         refreshTimer = new System.Windows.Forms.Timer
@@ -170,14 +172,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
             }
             Dashboard.UpdateSnapshot(lastSnapshot, ambientOps.Connection);
             OpenPairingApprovalIfNeeded(ambientOps.Connection);
-            UpdateTrayRateIcon(lastSnapshot);
             taskbarReadout.SetRate(
                 lastSnapshot.Status == CollectionStatus.Ready
                     ? lastSnapshot.OneMinute.TokensPerSecond
                     : null);
+            UpdateTrayRateIcon(lastSnapshot);
             trayIcon.Text = lastSnapshot.Status == CollectionStatus.Ready
                 ? $"OPL Fleet Agent · {Compact(lastSnapshot.OneMinute.TokensPerSecond)} t/s"
-                : "OPL Fleet Agent · sessions unavailable";
+                : "OPL Fleet Agent · 未找到会话目录";
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -287,8 +289,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void UpdateTrayRateIcon(UsageSnapshot snapshot)
     {
+        if (exiting)
+        {
+            return;
+        }
+
         var previous = rateIcon;
-        if (snapshot.Status == CollectionStatus.Ready)
+        // Keep the crisp Liquid Glass brand icon in the notification area whenever the taskbar
+        // TPS readout is already visible; fall back to the numeric badge only when taskbar
+        // space or auto-hide hides the taskbar readout.
+        if (!taskbarReadout.IsShowingOnTaskbar && snapshot.Status == CollectionStatus.Ready)
         {
             rateIcon = TrayRateIcon.Create(snapshot.OneMinute.TokensPerSecond);
             trayIcon.Icon = rateIcon;
@@ -345,7 +355,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             MessageBox.Show(
                 Dashboard,
                 error.Message,
-                "Settings could not be saved",
+                "无法保存设置",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }

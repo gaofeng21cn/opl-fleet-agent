@@ -1,8 +1,202 @@
 using OPLFleetAgent.Core;
 using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.Runtime.InteropServices;
 
 namespace OPLFleetAgent.WindowsApp;
+
+internal static class UiFonts
+{
+    public static string IconGlyphFamily { get; } = ResolveFamily(
+        "Segoe Fluent Icons",
+        "Segoe MDL2 Assets");
+
+    public static string NumericDisplayFamily { get; } = ResolveFamily(
+        "Segoe UI Variable Display",
+        "Segoe UI Semibold",
+        "Segoe UI");
+
+    public static string UiTextFamily { get; } = ResolveFamily(
+        "Microsoft YaHei UI",
+        "Segoe UI Variable Text",
+        "Segoe UI");
+
+    private static string ResolveFamily(params string[] candidates)
+    {
+        using var collection = new InstalledFontCollection();
+        var available = new HashSet<string>(
+            collection.Families.Select(family => family.Name),
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var candidate in candidates)
+        {
+            if (available.Contains(candidate))
+            {
+                return candidate;
+            }
+        }
+        return candidates[^1];
+    }
+}
+
+internal static class ModernContextMenu
+{
+    public static void Apply(ContextMenuStrip menu)
+    {
+        menu.ShowImageMargin = false;
+        menu.ShowCheckMargin = false;
+        menu.BackColor = Color.White;
+        menu.ForeColor = Color.FromArgb(30, 32, 36);
+        menu.Font = new Font(UiFonts.UiTextFamily, 9.25f, FontStyle.Regular);
+        menu.Padding = new Padding(5);
+        menu.Renderer = new Windows11MenuRenderer();
+        foreach (ToolStripItem item in menu.Items)
+        {
+            StyleItem(item);
+        }
+        menu.ItemAdded += (_, eventArgs) =>
+        {
+            if (eventArgs.Item is not null)
+            {
+                StyleItem(eventArgs.Item);
+            }
+        };
+    }
+
+    private static void StyleItem(ToolStripItem item)
+    {
+        if (item is ToolStripMenuItem menuItem)
+        {
+            menuItem.Padding = new Padding(10, 5, 12, 5);
+            menuItem.ForeColor = Color.FromArgb(30, 32, 36);
+        }
+        else if (item is ToolStripSeparator separator)
+        {
+            separator.Margin = new Padding(6, 3, 6, 3);
+        }
+    }
+
+    private sealed class Windows11MenuRenderer() : ToolStripProfessionalRenderer(new FluentMenuColors())
+    {
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var borderPen = new Pen(Color.FromArgb(218, 222, 230));
+            e.Graphics.DrawRectangle(
+                borderPen,
+                new Rectangle(0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1));
+        }
+
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            if (!e.Item.Selected || !e.Item.Enabled)
+            {
+                return;
+            }
+
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var bounds = new Rectangle(2, 1, e.Item.Width - 4, e.Item.Height - 2);
+            using var path = RoundedPopupForm.RoundedRectangle(bounds, 5f);
+            using var fill = new SolidBrush(Color.FromArgb(238, 243, 250));
+            e.Graphics.FillPath(fill, path);
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            var y = e.Item.Height / 2;
+            using var pen = new Pen(Color.FromArgb(232, 234, 238));
+            e.Graphics.DrawLine(pen, 8, y, e.Item.Width - 8, y);
+        }
+    }
+
+    private sealed class FluentMenuColors : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground => Color.White;
+        public override Color MenuBorder => Color.FromArgb(218, 222, 230);
+        public override Color MenuItemBorder => Color.Transparent;
+        public override Color MenuItemSelected => Color.FromArgb(238, 243, 250);
+        public override Color ImageMarginGradientBegin => Color.White;
+        public override Color ImageMarginGradientMiddle => Color.White;
+        public override Color ImageMarginGradientEnd => Color.White;
+    }
+}
+
+internal sealed class AppLogoControl : Control
+{
+    private readonly Image image;
+
+    public AppLogoControl(Image logoImage)
+    {
+        image = logoImage;
+        Size = new Size(36, 36);
+        TabStop = false;
+        SetStyle(
+            ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.OptimizedDoubleBuffer |
+            ControlStyles.ResizeRedraw |
+            ControlStyles.UserPaint |
+            ControlStyles.SupportsTransparentBackColor,
+            true);
+        BackColor = Color.Transparent;
+    }
+
+    protected override void OnPaint(PaintEventArgs eventArgs)
+    {
+        base.OnPaint(eventArgs);
+        eventArgs.Graphics.SmoothingMode = SmoothingMode.HighQuality;
+        eventArgs.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        eventArgs.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        var side = Math.Min(Width, Height);
+        var x = (Width - side) / 2;
+        var y = (Height - side) / 2;
+        eventArgs.Graphics.DrawImage(image, new Rectangle(x, y, side, side));
+    }
+}
+
+internal sealed class StatusDotControl : Control
+{
+    private Color dotColor;
+
+    public StatusDotControl(Color initialColor, int diameter = 7)
+    {
+        dotColor = initialColor;
+        Size = new Size(diameter, diameter);
+        TabStop = false;
+        SetStyle(
+            ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.OptimizedDoubleBuffer |
+            ControlStyles.ResizeRedraw |
+            ControlStyles.UserPaint |
+            ControlStyles.SupportsTransparentBackColor,
+            true);
+        BackColor = Color.Transparent;
+    }
+
+    public Color DotColor
+    {
+        get => dotColor;
+        set
+        {
+            if (dotColor == value)
+            {
+                return;
+            }
+            dotColor = value;
+            Invalidate();
+        }
+    }
+
+    protected override void OnPaint(PaintEventArgs eventArgs)
+    {
+        base.OnPaint(eventArgs);
+        eventArgs.Graphics.SmoothingMode = SmoothingMode.HighQuality;
+        eventArgs.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        var side = Math.Max(4f, Math.Min(Width, Height) - 1f);
+        var x = (Width - side) / 2f;
+        var y = (Height - side) / 2f;
+        using var brush = new SolidBrush(dotColor);
+        eventArgs.Graphics.FillEllipse(brush, x, y, side, side);
+    }
+}
 
 internal abstract class RoundedPopupForm : Form
 {
@@ -173,7 +367,7 @@ internal abstract class RoundedPopupForm : Form
 
     internal static GraphicsPath RoundedRectangle(Rectangle rectangle, float radius)
     {
-        var diameter = radius * 2;
+        var diameter = Math.Min(radius * 2f, Math.Min(rectangle.Width, rectangle.Height));
         var path = new GraphicsPath();
         path.AddArc(rectangle.Left, rectangle.Top, diameter, diameter, 180, 90);
         path.AddArc(rectangle.Right - diameter, rectangle.Top, diameter, diameter, 270, 90);
@@ -228,24 +422,24 @@ internal sealed class HeroMetricsControl : Control
     {
         base.OnPaint(eventArgs);
         eventArgs.Graphics.Clear(Color.White);
-        var primary = Color.FromArgb(36, 36, 38);
-        var secondary = Color.FromArgb(128, 128, 132);
+        var primary = Color.FromArgb(26, 28, 32);
+        var secondary = Color.FromArgb(118, 122, 130);
         var leftWidth = Width * 72 / 100;
-        using var unitFont = new Font("Microsoft YaHei UI", Height * 0.17f, GraphicsUnit.Pixel);
-        using var requestFont = new Font("Segoe UI Semibold", Height * 0.30f, GraphicsUnit.Pixel);
-        using var captionFont = new Font("Microsoft YaHei UI", Height * 0.18f, GraphicsUnit.Pixel);
+        using var unitFont = new Font(UiFonts.NumericDisplayFamily, Height * 0.21f, FontStyle.Regular, GraphicsUnit.Pixel);
+        using var requestFont = new Font(UiFonts.NumericDisplayFamily, Height * 0.31f, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var captionFont = new Font(UiFonts.UiTextFamily, Height * 0.19f, FontStyle.Regular, GraphicsUnit.Pixel);
         var unitWidth = TextRenderer.MeasureText(
             "token/s",
             unitFont,
             Size.Empty,
             TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
         var maximumValueWidth = Math.Max(1, leftWidth - unitWidth - 10);
-        var mainSize = Height * 0.55f;
+        var mainSize = Height * 0.56f;
         Font mainFont;
         int valueWidth;
         do
         {
-            mainFont = new Font("Segoe UI Semibold", mainSize, GraphicsUnit.Pixel);
+            mainFont = new Font("Segoe UI Semibold", mainSize, FontStyle.Bold, GraphicsUnit.Pixel);
             valueWidth = TextRenderer.MeasureText(
                 rateText,
                 mainFont,
@@ -277,8 +471,8 @@ internal sealed class HeroMetricsControl : Control
             unitFont,
             new Rectangle(
                 Math.Min(maximumValueWidth + 7, valueWidth + 7),
-                Height / 8,
-                unitWidth,
+                Height / 6,
+                unitWidth + 4,
                 Height * 3 / 4),
             secondary,
             TextFormatFlags.Left |
@@ -290,7 +484,7 @@ internal sealed class HeroMetricsControl : Control
             eventArgs.Graphics,
             requestsText,
             requestFont,
-            new Rectangle(leftWidth, 0, Width - leftWidth, Height * 3 / 5),
+            new Rectangle(leftWidth, 0, Width - leftWidth, Height * 58 / 100),
             primary,
             TextFormatFlags.Right |
             TextFormatFlags.Bottom |
@@ -300,7 +494,7 @@ internal sealed class HeroMetricsControl : Control
             eventArgs.Graphics,
             "请求/分钟",
             captionFont,
-            new Rectangle(leftWidth, Height * 3 / 5, Width - leftWidth, Height * 2 / 5),
+            new Rectangle(leftWidth, Height * 60 / 100, Width - leftWidth, Height * 40 / 100),
             secondary,
             TextFormatFlags.Right |
             TextFormatFlags.Top |
@@ -311,9 +505,10 @@ internal sealed class HeroMetricsControl : Control
 
 internal sealed class AmbientStatusControl : Control
 {
-    private readonly Color secondary = Color.FromArgb(128, 128, 132);
+    private readonly Color secondary = Color.FromArgb(118, 122, 130);
     private string message = "正在连接";
     private Color statusColor = Color.FromArgb(255, 149, 0);
+    private bool hovered;
 
     public AmbientStatusControl()
     {
@@ -344,16 +539,30 @@ internal sealed class AmbientStatusControl : Control
         Invalidate();
     }
 
+    protected override void OnMouseEnter(EventArgs eventArgs)
+    {
+        base.OnMouseEnter(eventArgs);
+        hovered = true;
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs eventArgs)
+    {
+        base.OnMouseLeave(eventArgs);
+        hovered = false;
+        Invalidate();
+    }
+
     protected override void OnPaint(PaintEventArgs eventArgs)
     {
         base.OnPaint(eventArgs);
-        eventArgs.Graphics.Clear(Color.White);
-        eventArgs.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        eventArgs.Graphics.Clear(hovered ? Color.FromArgb(247, 249, 252) : Color.White);
+        eventArgs.Graphics.SmoothingMode = SmoothingMode.HighQuality;
         var scale = Height / 50f;
-        using var iconFont = new Font("Segoe MDL2 Assets", 13 * scale, GraphicsUnit.Pixel);
+        using var iconFont = new Font(UiFonts.IconGlyphFamily, 13.5f * scale, GraphicsUnit.Pixel);
         using var titleFont = new Font("Segoe UI Semibold", 13 * scale, GraphicsUnit.Pixel);
-        using var statusFont = new Font("Microsoft YaHei UI", 12 * scale, GraphicsUnit.Pixel);
-        using var chevronFont = new Font("Segoe MDL2 Assets", 11 * scale, GraphicsUnit.Pixel);
+        using var statusFont = new Font(UiFonts.UiTextFamily, 12 * scale, GraphicsUnit.Pixel);
+        using var chevronFont = new Font(UiFonts.IconGlyphFamily, 11 * scale, GraphicsUnit.Pixel);
         var centerFlags = TextFormatFlags.VerticalCenter |
             TextFormatFlags.NoPadding |
             TextFormatFlags.SingleLine;
@@ -368,13 +577,13 @@ internal sealed class AmbientStatusControl : Control
             eventArgs.Graphics,
             OplFleetAgentProtocol.GatewayShortName,
             titleFont,
-            new Rectangle((int)(40 * scale), 0, (int)(90 * scale), Height),
-            Color.FromArgb(36, 36, 38),
+            new Rectangle((int)(40 * scale), 0, (int)(92 * scale), Height),
+            Color.FromArgb(26, 28, 32),
             centerFlags | TextFormatFlags.Left);
 
-        var dotSize = Math.Max(6, (int)(7 * scale));
-        var dotX = (int)(132 * scale);
-        var dotY = (Height - dotSize) / 2;
+        var dotSize = Math.Max(6, (int)Math.Round(7 * scale));
+        var dotX = (int)(134 * scale);
+        var dotY = (Height - dotSize) / 2f;
         using var dotBrush = new SolidBrush(statusColor);
         eventArgs.Graphics.FillEllipse(dotBrush, dotX, dotY, dotSize, dotSize);
         var statusLeft = dotX + dotSize + Math.Max(6, (int)(6 * scale));
@@ -431,10 +640,12 @@ internal sealed class MetricWindowSelector : Control
         ("1 小时", 3_600),
     ];
 
-    private readonly Color surface = Color.FromArgb(238, 238, 240);
-    private readonly Color selected = Color.FromArgb(0, 122, 255);
-    private readonly Color primary = Color.FromArgb(36, 36, 38);
-    private readonly Color separator = Color.FromArgb(210, 210, 212);
+    private readonly Color surface = Color.FromArgb(240, 242, 246);
+    private readonly Color selectedFill = Color.White;
+    private readonly Color selectedBorder = Color.FromArgb(214, 220, 230);
+    private readonly Color selectedText = Color.FromArgb(18, 92, 204);
+    private readonly Color primary = Color.FromArgb(72, 76, 84);
+    private readonly Color separator = Color.FromArgb(220, 223, 228);
     private int selectedSeconds = 60;
 
     public MetricWindowSelector()
@@ -443,8 +654,8 @@ internal sealed class MetricWindowSelector : Control
         AccessibleRole = AccessibleRole.PageTabList;
         Cursor = Cursors.Hand;
         DoubleBuffered = true;
-        Font = new Font("Microsoft YaHei UI", 9.5f);
-        Height = 26;
+        Font = new Font(UiFonts.UiTextFamily, 9f, FontStyle.Regular);
+        Height = 28;
         MinimumSize = new Size(260, 26);
         TabStop = true;
     }
@@ -468,7 +679,7 @@ internal sealed class MetricWindowSelector : Control
     protected override void OnPaint(PaintEventArgs eventArgs)
     {
         base.OnPaint(eventArgs);
-        eventArgs.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        eventArgs.Graphics.SmoothingMode = SmoothingMode.HighQuality;
         eventArgs.Graphics.TextRenderingHint =
             System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         using var backgroundPath = RoundedPopupForm.RoundedRectangle(
@@ -477,20 +688,31 @@ internal sealed class MetricWindowSelector : Control
         using var backgroundBrush = new SolidBrush(surface);
         eventArgs.Graphics.FillPath(backgroundBrush, backgroundPath);
 
+        var pad = Math.Max(2, Height / 13);
         var itemWidth = Width / Choices.Length;
+        using var activeFont = new Font(Font.FontFamily, Font.Size, FontStyle.Bold, Font.Unit);
+
         for (var index = 0; index < Choices.Length; index++)
         {
             var choice = Choices[index];
             var left = index * itemWidth;
             var right = index == Choices.Length - 1 ? Width : (index + 1) * itemWidth;
             var itemRectangle = new Rectangle(left, 0, right - left, Height);
-            if (choice.Seconds == selectedSeconds)
+            var isSelected = choice.Seconds == selectedSeconds;
+            if (isSelected)
             {
+                var pillBounds = new Rectangle(
+                    left + pad,
+                    pad,
+                    Math.Max(4, right - left - pad * 2 - (index == Choices.Length - 1 ? 1 : 0)),
+                    Math.Max(4, Height - pad * 2 - 1));
                 using var selectedPath = RoundedPopupForm.RoundedRectangle(
-                    new Rectangle(left, 0, right - left, Height - 1),
-                    Math.Max(7, Height * 0.27f));
-                using var selectedBrush = new SolidBrush(selected);
+                    pillBounds,
+                    Math.Max(5, pillBounds.Height * 0.25f));
+                using var selectedBrush = new SolidBrush(selectedFill);
+                using var borderPen = new Pen(selectedBorder);
                 eventArgs.Graphics.FillPath(selectedBrush, selectedPath);
+                eventArgs.Graphics.DrawPath(borderPen, selectedPath);
             }
             else if (index > 0 && Choices[index - 1].Seconds != selectedSeconds)
             {
@@ -498,17 +720,17 @@ internal sealed class MetricWindowSelector : Control
                 eventArgs.Graphics.DrawLine(
                     separatorPen,
                     left,
-                    Math.Max(4, Height * 0.23f),
+                    Math.Max(5, Height * 0.26f),
                     left,
-                    Height - Math.Max(5, Height * 0.27f));
+                    Height - Math.Max(6, Height * 0.28f));
             }
 
             TextRenderer.DrawText(
                 eventArgs.Graphics,
                 choice.Label,
-                Font,
+                isSelected ? activeFont : Font,
                 itemRectangle,
-                choice.Seconds == selectedSeconds ? Color.White : primary,
+                isSelected ? selectedText : primary,
                 TextFormatFlags.HorizontalCenter |
                 TextFormatFlags.VerticalCenter |
                 TextFormatFlags.NoPadding |
@@ -577,6 +799,7 @@ internal sealed class RefreshCadenceButton : Control
 
     private readonly ContextMenuStrip menu = new();
     private int seconds = 5;
+    private bool hovered;
 
     public RefreshCadenceButton()
     {
@@ -584,15 +807,16 @@ internal sealed class RefreshCadenceButton : Control
         AccessibleRole = AccessibleRole.ComboBox;
         Cursor = Cursors.Hand;
         DoubleBuffered = true;
-        Font = new Font("Microsoft YaHei UI", 9f);
-        Size = new Size(72, 28);
+        Font = new Font(UiFonts.UiTextFamily, 9f);
+        Size = new Size(74, 26);
         TabStop = true;
         foreach (var choice in Choices)
         {
             var item = menu.Items.Add(choice.Label);
             item.Tag = choice.Seconds;
-            item.Click += (_, _) => SetSeconds((int)item.Tag, notify: true);
+            item.Click += (_, _) => SetSeconds((int)item.Tag!, notify: true);
         }
+        ModernContextMenu.Apply(menu);
     }
 
     public event Action<int>? SecondsChanged;
@@ -624,15 +848,32 @@ internal sealed class RefreshCadenceButton : Control
         base.Dispose(disposing);
     }
 
+    protected override void OnMouseEnter(EventArgs eventArgs)
+    {
+        base.OnMouseEnter(eventArgs);
+        hovered = true;
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs eventArgs)
+    {
+        base.OnMouseLeave(eventArgs);
+        hovered = false;
+        Invalidate();
+    }
+
     protected override void OnPaint(PaintEventArgs eventArgs)
     {
         base.OnPaint(eventArgs);
-        eventArgs.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        eventArgs.Graphics.SmoothingMode = SmoothingMode.HighQuality;
         using var path = RoundedPopupForm.RoundedRectangle(
             new Rectangle(0, 0, Width - 1, Height - 1),
-            Math.Max(7, Height * 0.25f));
-        using var brush = new SolidBrush(Color.FromArgb(238, 238, 240));
+            Math.Max(6, Height * 0.25f));
+        using var brush = new SolidBrush(
+            hovered ? Color.FromArgb(232, 236, 242) : Color.FromArgb(240, 242, 246));
+        using var borderPen = new Pen(Color.FromArgb(220, 224, 230));
         eventArgs.Graphics.FillPath(brush, path);
+        eventArgs.Graphics.DrawPath(borderPen, path);
 
         var label = Choices.First(choice => choice.Seconds == seconds).Label;
         TextRenderer.DrawText(
@@ -640,41 +881,27 @@ internal sealed class RefreshCadenceButton : Control
             label,
             Font,
             new Rectangle(
-                Math.Max(10, Height * 5 / 14),
+                Math.Max(9, Height * 5 / 14),
                 0,
-                Width - Math.Max(30, Height),
+                Width - Math.Max(26, Height),
                 Height),
-            Color.FromArgb(36, 36, 38),
+            Color.FromArgb(30, 32, 36),
             TextFormatFlags.Left |
             TextFormatFlags.VerticalCenter |
             TextFormatFlags.NoPadding |
             TextFormatFlags.SingleLine);
 
-        using var pen = new Pen(Color.FromArgb(70, 70, 72), 1.25f)
-        {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round,
-        };
-        var centerX = Width - Math.Max(13, Height * 13 / 28);
-        var centerY = Height / 2;
-        var chevronWidth = Math.Max(3, Height * 3 / 28);
-        var chevronGap = Math.Max(3, Height * 3 / 28);
-        eventArgs.Graphics.DrawLines(
-            pen,
-            new Point[]
-            {
-                new Point(centerX - chevronWidth, centerY - chevronGap),
-                new Point(centerX, centerY - chevronGap - chevronWidth),
-                new Point(centerX + chevronWidth, centerY - chevronGap),
-            });
-        eventArgs.Graphics.DrawLines(
-            pen,
-            new Point[]
-            {
-                new Point(centerX - chevronWidth, centerY + chevronGap),
-                new Point(centerX, centerY + chevronGap + chevronWidth),
-                new Point(centerX + chevronWidth, centerY + chevronGap),
-            });
+        using var chevronFont = new Font(UiFonts.IconGlyphFamily, Math.Max(9f, Height * 0.38f), GraphicsUnit.Pixel);
+        TextRenderer.DrawText(
+            eventArgs.Graphics,
+            "\uE70D",
+            chevronFont,
+            new Rectangle(Width - Math.Max(22, Height * 4 / 5), 0, Math.Max(20, Height * 3 / 4), Height),
+            Color.FromArgb(90, 94, 102),
+            TextFormatFlags.HorizontalCenter |
+            TextFormatFlags.VerticalCenter |
+            TextFormatFlags.NoPadding |
+            TextFormatFlags.SingleLine);
 
         if (Focused)
         {
@@ -688,7 +915,7 @@ internal sealed class RefreshCadenceButton : Control
         base.OnMouseUp(eventArgs);
         if (eventArgs.Button == MouseButtons.Left && ClientRectangle.Contains(eventArgs.Location))
         {
-            menu.Show(this, new Point(0, Height));
+            menu.Show(this, new Point(0, Height + 2));
         }
     }
 
@@ -697,7 +924,7 @@ internal sealed class RefreshCadenceButton : Control
         base.OnKeyDown(eventArgs);
         if (eventArgs.KeyCode is Keys.Enter or Keys.Space)
         {
-            menu.Show(this, new Point(0, Height));
+            menu.Show(this, new Point(0, Height + 2));
             eventArgs.Handled = true;
         }
     }

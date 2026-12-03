@@ -9,32 +9,32 @@ internal sealed class DashboardForm : RoundedPopupForm
     private const int UpdateRowHeight = 42;
     private const int WindowMargin = 12;
     private static readonly Color Background = Color.White;
-    private static readonly Color Primary = Color.FromArgb(36, 36, 38);
-    private static readonly Color Secondary = Color.FromArgb(128, 128, 132);
-    private static readonly Color Tertiary = Color.FromArgb(178, 178, 182);
-    private static readonly Color Border = Color.FromArgb(224, 224, 226);
+    private static readonly Color Primary = Color.FromArgb(26, 28, 32);
+    private static readonly Color Secondary = Color.FromArgb(118, 122, 130);
+    private static readonly Color Tertiary = Color.FromArgb(164, 168, 176);
+    private static readonly Color Border = Color.FromArgb(228, 230, 235);
     private static readonly Color Success = Color.FromArgb(52, 199, 89);
     private static readonly Color Warning = Color.FromArgb(255, 149, 0);
     private static readonly Color Failure = Color.FromArgb(255, 59, 48);
     private static readonly Color InputAccent = Color.FromArgb(0, 122, 255);
-    private static readonly Color CacheAccent = Color.FromArgb(0, 188, 212);
-    private static readonly Color OutputAccent = Color.FromArgb(255, 149, 0);
-    private static readonly Color ReasoningAccent = Color.FromArgb(191, 64, 209);
+    private static readonly Color CacheAccent = Color.FromArgb(13, 148, 136);
+    private static readonly Color OutputAccent = Color.FromArgb(245, 158, 11);
+    private static readonly Color ReasoningAccent = Color.FromArgb(168, 85, 247);
 
-    private readonly Label statusDot = TextLabel(7, Success, text: "●");
-    private readonly Label statusValue = TextLabel(9, Secondary);
+    private readonly StatusDotControl statusDot = new(Success, diameter: 7);
+    private readonly Label statusValue = TextLabel(8.75f, Secondary);
     private readonly HeroMetricsControl heroMetrics = new();
     private readonly Label inputValue = MetricValueLabel();
     private readonly Label cacheValue = MetricValueLabel();
     private readonly Label outputValue = MetricValueLabel();
     private readonly Label reasoningValue = MetricValueLabel();
-    private readonly Label sessionValue = TextLabel(9, Secondary);
-    private readonly Label cacheRatioValue = TextLabel(9, Secondary);
+    private readonly Label sessionValue = TextLabel(8.75f, Secondary);
+    private readonly Label cacheRatioValue = TextLabel(8.75f, Secondary);
     private readonly AmbientStatusControl ambientStatus = new();
     private readonly MetricWindowSelector windowSelector = new();
     private readonly RefreshCadenceButton refreshCadence = new();
     private readonly ToggleSwitch startupToggle = new();
-    private readonly Label updateStatusValue = TextLabel(9, Secondary);
+    private readonly Label updateStatusValue = TextLabel(8.75f, Secondary);
     private readonly Button updateHeaderButton = HeaderButton("\uE896", "检查更新");
     private readonly Button updateActionButton = CommandButton("立即更新");
     private readonly ToolTip toolTip = new();
@@ -63,7 +63,7 @@ internal sealed class DashboardForm : RoundedPopupForm
         AccessibleName = "OPL Fleet Agent";
         BackColor = Background;
         ForeColor = Primary;
-        Font = new Font("Segoe UI Variable Text", 9f);
+        Font = new Font(UiFonts.UiTextFamily, 9f);
         ClientSize = new Size(380, BaseClientHeight);
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = false;
@@ -73,12 +73,7 @@ internal sealed class DashboardForm : RoundedPopupForm
             "OPLFleetAgent.AppIcon.png") ?? throw new InvalidOperationException("App icon resource is missing.");
         using var sourceImage = Image.FromStream(iconStream);
         applicationImage = new Bitmap(sourceImage);
-        var executableIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        if (executableIcon is not null)
-        {
-            Icon = (Icon)executableIcon.Clone();
-            executableIcon.Dispose();
-        }
+        Icon = AppIcons.CreateWindowIcon();
 
         root = new TableLayoutPanel
         {
@@ -193,7 +188,7 @@ internal sealed class DashboardForm : RoundedPopupForm
         cacheRatioValue.Text = $"缓存占比 {metrics.CacheRatio:P0}";
 
         statusValue.Text = $"{CollectionLabel(snapshot)}  ·  {snapshot.GeneratedAt:HH:mm}";
-        statusDot.ForeColor = snapshot.Status switch
+        statusDot.DotColor = snapshot.Status switch
         {
             CollectionStatus.Ready when snapshot.MalformedRelevantLines == 0 => Success,
             CollectionStatus.Ready => Warning,
@@ -301,16 +296,19 @@ internal sealed class DashboardForm : RoundedPopupForm
             Dock = DockStyle.Fill,
             ColumnCount = 3,
             BackColor = Background,
-            Padding = new Padding(16),
+            Padding = new Padding(16, 12, 12, 12),
             Margin = Padding.Empty,
         };
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 44));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 46));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 114));
 
-        header.Paint += (_, eventArgs) => eventArgs.Graphics.DrawImage(
-            applicationImage,
-            new Rectangle(16, 17, 32, 32));
+        var logo = new AppLogoControl(applicationImage)
+        {
+            Anchor = AnchorStyles.Left,
+            Margin = Padding.Empty,
+        };
+        header.Controls.Add(logo, 0, 0);
 
         var titles = new TableLayoutPanel
         {
@@ -320,28 +318,35 @@ internal sealed class DashboardForm : RoundedPopupForm
             BackColor = Background,
             Margin = Padding.Empty,
         };
-        titles.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
-        titles.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        titles.RowStyles.Add(new RowStyle(SizeType.Percent, 54));
+        titles.RowStyles.Add(new RowStyle(SizeType.Percent, 46));
         var title = TextLabel(
-            12.5f,
+            11.5f,
             Primary,
             "Segoe UI Semibold",
+            FontStyle.Bold,
             text: "OPL Fleet Agent");
         title.AccessibleName = "应用名称";
-        title.Margin = Padding.Empty;
+        title.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
+        title.Margin = new Padding(0, 0, 0, 1);
         titles.Controls.Add(title, 0, 0);
-        var status = new FlowLayoutPanel
+
+        var status = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
+            ColumnCount = 2,
+            RowCount = 1,
             BackColor = Background,
             Margin = Padding.Empty,
         };
-        statusDot.Margin = new Padding(0, 2, 6, 0);
+        status.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 13));
+        status.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        statusDot.Anchor = AnchorStyles.Left;
+        statusDot.Margin = Padding.Empty;
+        statusValue.Anchor = AnchorStyles.Left;
         statusValue.Margin = Padding.Empty;
-        status.Controls.Add(statusDot);
-        status.Controls.Add(statusValue);
+        status.Controls.Add(statusDot, 0, 0);
+        status.Controls.Add(statusValue, 1, 0);
         titles.Controls.Add(status, 0, 1);
         header.Controls.Add(titles, 1, 0);
 
@@ -351,14 +356,16 @@ internal sealed class DashboardForm : RoundedPopupForm
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
             BackColor = Background,
-            Margin = Padding.Empty,
+            Margin = new Padding(0, 6, 0, 0),
         };
         var refreshButton = HeaderButton("\uE72C", "立即刷新");
         refreshButton.Click += (_, _) => RefreshRequested?.Invoke(this, EventArgs.Empty);
+        toolTip.SetToolTip(refreshButton, "立即刷新");
         updateHeaderButton.Click += (_, _) => CheckForUpdatesRequested?.Invoke(this, EventArgs.Empty);
         toolTip.SetToolTip(updateHeaderButton, "检查更新");
         var settingsButton = HeaderButton("\uE713", "打开设置");
         settingsButton.Click += (_, _) => SettingsRequested?.Invoke(this, EventArgs.Empty);
+        toolTip.SetToolTip(settingsButton, "打开设置");
         var minimizeButton = HeaderButton("\uE921", "最小化到通知区域");
         minimizeButton.Click += (_, _) => HideToTray();
         toolTip.SetToolTip(minimizeButton, "最小化到通知区域");
@@ -369,6 +376,7 @@ internal sealed class DashboardForm : RoundedPopupForm
         header.Controls.Add(actions, 2, 0);
 
         EnableWindowDrag(header);
+        EnableWindowDrag(logo);
         EnableWindowDrag(titles);
         EnableWindowDrag(title);
         EnableWindowDrag(status);
@@ -385,15 +393,15 @@ internal sealed class DashboardForm : RoundedPopupForm
             ColumnCount = 1,
             RowCount = 7,
             BackColor = Background,
-            Padding = new Padding(16),
+            Padding = new Padding(16, 14, 16, 12),
             Margin = Padding.Empty,
         };
-        throughput.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        throughput.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
         throughput.RowStyles.Add(new RowStyle(SizeType.Absolute, 12));
         throughput.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
         throughput.RowStyles.Add(new RowStyle(SizeType.Absolute, 12));
-        throughput.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
-        throughput.RowStyles.Add(new RowStyle(SizeType.Absolute, 12));
+        throughput.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
+        throughput.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
         throughput.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         windowSelector.Dock = DockStyle.Fill;
         windowSelector.Margin = Padding.Empty;
@@ -442,22 +450,28 @@ internal sealed class DashboardForm : RoundedPopupForm
         };
         summary.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
         summary.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
-        var sessions = new FlowLayoutPanel
+
+        var sessions = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
+            ColumnCount = 2,
+            RowCount = 1,
             BackColor = Background,
             Margin = Padding.Empty,
         };
-        var sessionsIcon = TextLabel(10, Secondary, "Segoe MDL2 Assets", text: "\uE81E");
-        sessionsIcon.Margin = new Padding(0, 0, 7, 0);
+        sessions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 19));
+        sessions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var sessionsIcon = TextLabel(9.5f, Secondary, UiFonts.IconGlyphFamily, text: "\uE81E");
+        sessionsIcon.Anchor = AnchorStyles.Left;
+        sessionsIcon.Margin = Padding.Empty;
+        sessionValue.Anchor = AnchorStyles.Left;
         sessionValue.Margin = Padding.Empty;
         toolTip.SetToolTip(sessionValue, sessionsRoot);
-        sessions.Controls.Add(sessionsIcon);
-        sessions.Controls.Add(sessionValue);
+        sessions.Controls.Add(sessionsIcon, 0, 0);
+        sessions.Controls.Add(sessionValue, 1, 0);
+
         summary.Controls.Add(sessions, 0, 0);
-        cacheRatioValue.Anchor = AnchorStyles.Right | AnchorStyles.Top;
+        cacheRatioValue.Anchor = AnchorStyles.Right;
         cacheRatioValue.Margin = Padding.Empty;
         summary.Controls.Add(cacheRatioValue, 1, 0);
         return summary;
@@ -502,49 +516,41 @@ internal sealed class DashboardForm : RoundedPopupForm
         var footer = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 3,
+            ColumnCount = 5,
+            RowCount = 1,
             BackColor = Background,
-            Padding = new Padding(16, 7, 12, 7),
+            Padding = new Padding(16, 6, 12, 6),
             Margin = Padding.Empty,
         };
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 86));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 32));
 
-        var cadence = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            BackColor = Background,
-            Margin = Padding.Empty,
-        };
-        var cadenceLabel = TextLabel(9.5f, Primary, text: "自动刷新");
-        cadenceLabel.Margin = new Padding(0, 6, 9, 0);
-        refreshCadence.Margin = Padding.Empty;
-        cadence.Controls.Add(cadenceLabel);
-        cadence.Controls.Add(refreshCadence);
-        footer.Controls.Add(cadence, 0, 0);
+        var cadenceLabel = TextLabel(9f, Primary, text: "自动刷新");
+        cadenceLabel.Anchor = AnchorStyles.Left;
+        cadenceLabel.Margin = new Padding(0, 0, 8, 0);
+        footer.Controls.Add(cadenceLabel, 0, 0);
 
-        var startup = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            BackColor = Background,
-            Margin = Padding.Empty,
-        };
-        var startupLabel = TextLabel(9.5f, Primary, text: "登录时启动");
-        startupLabel.Margin = new Padding(0, 6, 8, 0);
-        startupToggle.Margin = new Padding(0, 3, 0, 0);
-        startup.Controls.Add(startupLabel);
-        startup.Controls.Add(startupToggle);
-        footer.Controls.Add(startup, 1, 0);
+        refreshCadence.Anchor = AnchorStyles.Left;
+        refreshCadence.Margin = Padding.Empty;
+        footer.Controls.Add(refreshCadence, 1, 0);
+
+        var startupLabel = TextLabel(9f, Primary, text: "登录时启动");
+        startupLabel.Anchor = AnchorStyles.Right;
+        startupLabel.Margin = new Padding(0, 0, 8, 0);
+        footer.Controls.Add(startupLabel, 2, 0);
+
+        startupToggle.Anchor = AnchorStyles.Left;
+        startupToggle.Margin = Padding.Empty;
+        footer.Controls.Add(startupToggle, 3, 0);
 
         var exitButton = HeaderButton("\uE7E8", "退出 OPL Fleet Agent");
         exitButton.Anchor = AnchorStyles.Right;
         exitButton.Click += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
-        footer.Controls.Add(exitButton, 2, 0);
+        toolTip.SetToolTip(exitButton, "退出 OPL Fleet Agent");
+        footer.Controls.Add(exitButton, 4, 0);
         return footer;
     }
 
@@ -556,7 +562,7 @@ internal sealed class DashboardForm : RoundedPopupForm
             AccessibleName = accessibleName,
             Size = new Size(28, 28),
             FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe MDL2 Assets", 12),
+            Font = new Font(UiFonts.IconGlyphFamily, 11.5f),
             ForeColor = Secondary,
             BackColor = Background,
             Cursor = Cursors.Hand,
@@ -564,8 +570,8 @@ internal sealed class DashboardForm : RoundedPopupForm
             TabStop = true,
         };
         button.FlatAppearance.BorderSize = 0;
-        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(242, 242, 244);
-        button.FlatAppearance.MouseDownBackColor = Color.FromArgb(232, 232, 234);
+        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(240, 242, 246);
+        button.FlatAppearance.MouseDownBackColor = Color.FromArgb(230, 233, 238);
         return button;
     }
 
@@ -576,7 +582,7 @@ internal sealed class DashboardForm : RoundedPopupForm
             Text = text,
             AccessibleName = text,
             FlatStyle = FlatStyle.Flat,
-            Font = new Font("Microsoft YaHei UI", 8.5f),
+            Font = new Font(UiFonts.UiTextFamily, 8.75f, FontStyle.Bold),
             ForeColor = Color.White,
             BackColor = InputAccent,
             Cursor = Cursors.Hand,
@@ -599,28 +605,38 @@ internal sealed class DashboardForm : RoundedPopupForm
             Padding = new Padding(0, 0, 4, 0),
             Margin = Padding.Empty,
         };
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 21));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 19));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 23));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var heading = new FlowLayoutPanel
+
+        var heading = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
+            ColumnCount = 2,
+            RowCount = 1,
             BackColor = Background,
             Margin = Padding.Empty,
         };
-        var dot = TextLabel(6, accent, text: "●");
-        dot.Margin = new Padding(0, 2, 5, 0);
+        heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 12));
+        heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var dot = new StatusDotControl(accent, diameter: 6)
+        {
+            Anchor = AnchorStyles.Left,
+            Margin = Padding.Empty,
+        };
         var label = TextLabel(8.5f, Secondary, text: title);
-        label.Margin = Padding.Empty;
-        heading.Controls.Add(dot);
-        heading.Controls.Add(label);
+        label.Anchor = AnchorStyles.Left;
+        heading.Controls.Add(dot, 0, 0);
+        heading.Controls.Add(label, 1, 0);
         panel.Controls.Add(heading, 0, 0);
+
+        value.Anchor = AnchorStyles.Left;
         value.Margin = Padding.Empty;
         panel.Controls.Add(value, 0, 1);
-        var unit = TextLabel(8, Tertiary, text: "token/s");
-        unit.Margin = new Padding(0, 1, 0, 0);
+
+        var unit = TextLabel(7.75f, Tertiary, UiFonts.NumericDisplayFamily, text: "token/s");
+        unit.Anchor = AnchorStyles.Left;
+        unit.Margin = Padding.Empty;
         panel.Controls.Add(unit, 0, 2);
         return panel;
     }
@@ -628,7 +644,7 @@ internal sealed class DashboardForm : RoundedPopupForm
     private static Label TextLabel(
         float size,
         Color color,
-        string family = "Microsoft YaHei UI",
+        string? family = null,
         FontStyle style = FontStyle.Regular,
         string text = "") => new()
         {
@@ -636,12 +652,12 @@ internal sealed class DashboardForm : RoundedPopupForm
             AutoSize = true,
             ForeColor = color,
             BackColor = Color.Transparent,
-            Font = new Font(family, size, style),
+            Font = new Font(family ?? UiFonts.UiTextFamily, size, style),
             Margin = Padding.Empty,
         };
 
     private static Label MetricValueLabel() =>
-        TextLabel(11, Primary, "Segoe UI Semibold");
+        TextLabel(11f, Primary, "Segoe UI Semibold", FontStyle.Bold);
 
     private static Panel Separator() => new()
     {

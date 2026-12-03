@@ -1,3 +1,5 @@
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using OPLFleetAgent.WindowsApp;
 
 namespace OPLFleetAgent.Windows.Tests;
@@ -32,12 +34,12 @@ public sealed class TaskbarReadoutAppearanceTests
     public void UsesWindowsTaskbarFontForNativeText()
     {
         Assert.Equal(FontStyle.Regular, TaskbarReadoutAppearance.TextFontStyle);
-        Assert.Equal("Segoe UI Variable Small", TaskbarReadoutAppearance.TextFontFamily);
+        Assert.Equal("Segoe UI Variable Text", TaskbarReadoutAppearance.TextFontFamily);
     }
 
     [Theory]
-    [InlineData(true, 36, 36, 38)]
-    [InlineData(false, 248, 248, 250)]
+    [InlineData(true, 24, 26, 29)]
+    [InlineData(false, 248, 250, 252)]
     public void TextColorTracksTaskbarTheme(
         bool lightTheme,
         int red,
@@ -64,29 +66,53 @@ public sealed class TaskbarReadoutAppearanceTests
     }
 
     [Fact]
-    public void RenderHasTransparentCornersAndReadableBadge()
+    public void RenderHasTransparentCornersAndPremultipliedAlphaIntegrity()
     {
         using var bitmap = TaskbarReadoutAppearance.Render(
             new Size(128, 32),
             "12.5K t/s",
             TaskbarEdge.Bottom,
-            96,
-            Color.Black);
+            144,
+            TaskbarReadoutAppearance.TextColor(lightTheme: true),
+            lightTheme: true,
+            hovered: true,
+            active: true);
 
+        Assert.Equal(PixelFormat.Format32bppPArgb, bitmap.PixelFormat);
         Assert.Equal(
             TaskbarReadoutAppearance.TransparentHitTestAlpha,
             bitmap.GetPixel(0, 0).A);
-        var alphaValues = Enumerable.Range(0, bitmap.Height)
-            .SelectMany(y => Enumerable.Range(0, bitmap.Width)
-                .Select(x => bitmap.GetPixel(x, y).A))
-            .ToArray();
-        Assert.Contains(
-            alphaValues,
-            alpha => alpha > TaskbarReadoutAppearance.TransparentHitTestAlpha);
-        Assert.InRange(
-            alphaValues.Count(alpha => alpha > TaskbarReadoutAppearance.TransparentHitTestAlpha),
-            20,
-            alphaValues.Length / 2);
+
+        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        var data = bitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+        try
+        {
+            var bytes = new byte[Math.Abs(data.Stride) * bitmap.Height];
+            Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+            var opaqueInkPixels = 0;
+            for (var y = 0; y < bitmap.Height; y++)
+            {
+                var row = y * Math.Abs(data.Stride);
+                for (var x = 0; x < bitmap.Width; x++)
+                {
+                    var idx = row + x * 4;
+                    var b = bytes[idx + 0];
+                    var g = bytes[idx + 1];
+                    var r = bytes[idx + 2];
+                    var a = bytes[idx + 3];
+                    Assert.True(r <= a && g <= a && b <= a, $"Non-premultiplied pixel at ({x},{y}): RGBA=({r},{g},{b},{a})");
+                    if (a >= 210)
+                    {
+                        opaqueInkPixels++;
+                    }
+                }
+            }
+            Assert.True(opaqueInkPixels >= 20, $"Expected crisp high-density strokes, got {opaqueInkPixels} opaque pixels.");
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
     }
 
     [Theory]
@@ -119,5 +145,19 @@ public sealed class TaskbarReadoutAppearanceTests
         Assert.InRange(ink.Max(point => point.X), 1, bitmap.Width - 2);
         Assert.InRange(ink.Min(point => point.Y), 1, bitmap.Height - 2);
         Assert.InRange(ink.Max(point => point.Y), 1, bitmap.Height - 2);
+    }
+
+    [Fact]
+    public void EmbeddedIconsAndFallbackRateBadgeSupportHighDpiAndThemes()
+    {
+        using var smallIcon = AppIcons.CreateSmallIcon();
+        using var windowIcon = AppIcons.CreateWindowIcon();
+        using var lightBadge = TrayRateIcon.Create(12_400, lightTheme: true, targetPixels: 24);
+        using var darkBadge = TrayRateIcon.Create(0, lightTheme: false, targetPixels: 32);
+
+        Assert.True(smallIcon.Width >= 16);
+        Assert.True(windowIcon.Width >= 16);
+        Assert.Equal(24, lightBadge.Width);
+        Assert.Equal(32, darkBadge.Width);
     }
 }
