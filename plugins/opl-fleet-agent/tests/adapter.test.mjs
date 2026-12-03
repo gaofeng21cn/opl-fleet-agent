@@ -150,38 +150,25 @@ test('returns a valid unavailable projection when the optional native helper is 
   assert.deepEqual(response.payload.result.payload.host_capability_flags, []);
 });
 
-test('forwards a sanitized native projection', async (t) => {
+test('ignores telemetry extensions without forwarding them', async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), 'opl-fleet-provider-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const helper = await writeHelper(directory, {
-    schema: 'opl_fleet_agent_provider.v1',
-    capability_abi: { id: 'opl-fleet-agent.capabilities', version: '1.0.0' },
-    access: 'read_only',
-    authority: 'observation_only',
-    operation: 'doctor.read',
-    read_ref: 'fleet.agent.doctor.v1#current',
-    observed_at: '2026-08-16T00:00:00.000Z',
-    freshness: {
-      state: 'fresh',
-      last_observed_at: '2026-08-16T00:00:00.000Z',
-      last_known: false,
-    },
-    native_carrier: { kind: 'opl_fleet_agent_process', availability: 'available', status: 'ready' },
-    node: {
-      stable_node_id: 'fixture-node',
-      display_name: 'Fixture Node',
-      platform: 'test',
-      agent_version: '0.2.40',
-    },
-    payload: { doctor_state: 'healthy', capability_currentness: 'current', checks: [] },
-  });
+  const fixture = JSON.parse(await readFile(
+    new URL('./fixtures/provider-telemetry.json', import.meta.url), 'utf8',
+  ));
+  const result = structuredClone(fixture);
+  result.payload.host_memory_percent = 57;
+  result.payload.harnesses = { codex: { active_sessions: 2 } };
+  result.payload.windows.one_minute.response_latency_ms = 10;
+  result.node.address_family_count = 2;
+  const helper = await writeHelper(directory, result);
 
-  const response = await handleRequest(request('fleet.agent.doctor.v1#current'), {
+  const response = await handleRequest(request('fleet.agent.telemetry.v1#local'), {
     OPL_FLEET_AGENT_PROVIDER_BIN: helper,
   });
 
   assert.equal(response.code, 0);
-  assert.equal(response.payload.result.payload.doctor_state, 'healthy');
+  assert.deepEqual(response.payload.result, fixture);
 });
 
 test('discovers the canonical current-user macOS app helper', {
@@ -251,7 +238,7 @@ test('fails closed on recursively sensitive native keys without exposing helper 
       platform: 'test',
       agent_version: '0.2.40',
     },
-    payload: { nested: { prompt: 'must-never-escape' } },
+    payload: { nested: { accessToken: 'must-never-escape' } },
   });
 
   const response = await handleRequest(request('fleet.agent.telemetry.v1#local'), {

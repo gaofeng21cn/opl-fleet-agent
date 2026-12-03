@@ -130,9 +130,12 @@ public sealed class FleetAgentProviderTests
 
             var root = JsonNode.Parse(File.ReadAllText(cachePath))?.AsObject();
             Assert.NotNull(root);
+            root["payload"]!["host_memory_percent"] = 57;
+            root["payload"]!["harnesses"] = JsonNode.Parse("""{"codex":{"active_sessions":2}}""");
+            File.WriteAllText(cachePath, root.ToJsonString());
             Assert.Equal(
-                ["last_observed_at", "observation_binding", "payload"],
-                root.Select(item => item.Key).OrderBy(item => item, StringComparer.Ordinal));
+                FleetAgentLastKnownLoadState.Available,
+                store.Load(ObservedAt.AddMinutes(1)).State);
 
             Assert.Equal(
                 FleetAgentLastKnownLoadState.Expired,

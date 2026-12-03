@@ -24,23 +24,13 @@ const CONTRACTS = new Map([
   }],
 ]);
 
-const FORBIDDEN_KEY_PARTS = [
-  'prompt',
-  'response',
-  'session',
-  'path',
-  'address',
-  'credential',
-  'secret',
-  'raw_log',
-  'rawlog',
-];
-const FORBIDDEN_AUTHORITY_KEYS = new Set([
-  'admission',
-  'lease',
-  'dispatch',
-  'task_completion',
-  'completion_verdict',
+const FORBIDDEN_KEYS = new Set([
+  'prompt', 'promptbody', 'response', 'responsebody', 'session',
+  'sessionid', 'path', 'filepath', 'address', 'ipaddress',
+  'rawlog', 'credential', 'credentials', 'secret', 'clientsecret',
+  'token', 'accesstoken', 'refreshtoken', 'bearertoken', 'apikey',
+  'password', 'authorization', 'privatekey', 'admission', 'lease',
+  'dispatch', 'taskcompletion', 'completionverdict',
 ]);
 
 export async function handleRequest(request, environment = process.env) {
@@ -120,7 +110,7 @@ export async function handleRequest(request, environment = process.env) {
       );
     }
     try {
-      validateProviderResult(result, ref, contract.providerOperation);
+      result = validateProviderResult(result, ref, contract.providerOperation);
     } catch {
       return success(
         ref,
@@ -241,8 +231,7 @@ function unavailableProjection(ref, reasonCode, carrierStatus) {
 }
 
 function validateProviderResult(result, ref, operation) {
-  assertObject(result, 'provider result');
-  assertKeys(
+  result = selectFields(
     result,
     [
       'schema',
@@ -269,13 +258,13 @@ function validateProviderResult(result, ref, operation) {
   ) {
     throw new Error('provider envelope mismatch');
   }
-  assertExactObject(
+  result.capability_abi = selectMatchingFields(
     result.capability_abi,
     ['id', 'version'],
     { id: CAPABILITY_ID, version: CAPABILITY_VERSION },
     'capability_abi',
   );
-  assertExactObject(
+  result.native_carrier = selectMatchingFields(
     result.native_carrier,
     ['kind', 'availability', 'status'],
     { kind: 'opl_fleet_agent_process', availability: 'available' },
@@ -284,18 +273,16 @@ function validateProviderResult(result, ref, operation) {
   if (!['ready', 'degraded'].includes(result.native_carrier.status)) {
     throw new Error('invalid native carrier status');
   }
-  validateFreshness(result.freshness);
-  validateNode(result.node);
-  if (operation === 'telemetry.read') {
-    validateTelemetry(result.payload, result.freshness);
-  } else {
-    validateDoctor(result.payload, result.freshness);
-  }
+  result.freshness = validateFreshness(result.freshness);
+  result.node = validateNode(result.node);
+  result.payload = operation === 'telemetry.read'
+    ? validateTelemetry(result.payload, result.freshness)
+    : validateDoctor(result.payload, result.freshness);
+  return result;
 }
 
 function validateFreshness(value) {
-  assertObject(value, 'freshness');
-  assertKeys(value, ['state', 'last_observed_at', 'last_known', 'reason_code'], 'freshness', true);
+  value = selectFields(value, ['state', 'last_observed_at', 'last_known'], 'freshness', ['reason_code']);
   if (!['fresh', 'stale', 'unavailable'].includes(value.state)) {
     throw new Error('invalid freshness state');
   }
@@ -318,11 +305,11 @@ function validateFreshness(value) {
   if (Object.hasOwn(value, 'reason_code') && !isReasonCode(value.reason_code)) {
     throw new Error('invalid reason_code');
   }
+  return value;
 }
 
 function validateNode(value) {
-  assertObject(value, 'node');
-  assertKeys(value, ['stable_node_id', 'display_name', 'platform', 'agent_version'], 'node');
+  value = selectFields(value, ['stable_node_id', 'display_name', 'platform', 'agent_version'], 'node');
   for (const key of ['stable_node_id', 'display_name', 'platform', 'agent_version']) {
     if (typeof value[key] !== 'string' || !value[key]) {
       throw new Error(`invalid node ${key}`);
@@ -339,11 +326,11 @@ function validateNode(value) {
   ) {
     throw new Error('invalid node identity');
   }
+  return value;
 }
 
 function validateTelemetry(value, freshness) {
-  assertObject(value, 'telemetry payload');
-  assertKeys(value, [
+  value = selectFields(value, [
     'collection_status',
     'windows',
     'active_conversation_count',
@@ -355,10 +342,9 @@ function validateTelemetry(value, freshness) {
   if (!['available', 'degraded', 'unavailable'].includes(value.collection_status)) {
     throw new Error('invalid collection status');
   }
-  assertObject(value.windows, 'windows');
-  assertKeys(value.windows, ['one_minute', 'five_minutes'], 'windows');
-  validateRateWindow(value.windows.one_minute, 60);
-  validateRateWindow(value.windows.five_minutes, 300);
+  value.windows = selectFields(value.windows, ['one_minute', 'five_minutes'], 'windows');
+  value.windows.one_minute = validateRateWindow(value.windows.one_minute, 60);
+  value.windows.five_minutes = validateRateWindow(value.windows.five_minutes, 300);
   if (!Array.isArray(value.host_capability_flags)) {
     throw new Error('invalid capability flags');
   }
@@ -392,11 +378,11 @@ function validateTelemetry(value, freshness) {
   ) {
     throw new Error('unavailable telemetry must not carry observations');
   }
+  return value;
 }
 
 function validateRateWindow(value, seconds) {
-  assertObject(value, 'rate window');
-  assertKeys(
+  value = selectFields(
     value,
     ['window_seconds', 'token_rate_per_second', 'request_rate_per_minute'],
     'rate window',
@@ -410,11 +396,11 @@ function validateRateWindow(value, seconds) {
   ) {
     throw new Error('invalid rate value');
   }
+  return value;
 }
 
 function validateDoctor(value, freshness) {
-  assertObject(value, 'doctor payload');
-  assertKeys(value, ['doctor_state', 'capability_currentness', 'checks'], 'doctor payload');
+  value = selectFields(value, ['doctor_state', 'capability_currentness', 'checks'], 'doctor payload');
   if (!Array.isArray(value.checks)) {
     throw new Error('invalid doctor checks');
   }
@@ -424,9 +410,8 @@ function validateDoctor(value, freshness) {
   ) {
     throw new Error('invalid doctor state');
   }
-  for (const check of value.checks) {
-    assertObject(check, 'doctor check');
-    assertKeys(check, ['check_id', 'state', 'reason_code'], 'doctor check', true);
+  value.checks = value.checks.map((check) => {
+    check = selectFields(check, ['check_id', 'state'], 'doctor check', ['reason_code']);
     if (
       typeof check.check_id !== 'string'
       || check.check_id.length > 64
@@ -438,7 +423,8 @@ function validateDoctor(value, freshness) {
     if (Object.hasOwn(check, 'reason_code') && !isReasonCode(check.reason_code)) {
       throw new Error('invalid doctor reason');
     }
-  }
+    return check;
+  });
   if (
     freshness.state === 'unavailable'
     && freshness.last_known === false
@@ -450,6 +436,7 @@ function validateDoctor(value, freshness) {
   ) {
     throw new Error('unavailable doctor must not carry observations');
   }
+  return value;
 }
 
 function containsForbiddenKey(value) {
@@ -460,9 +447,8 @@ function containsForbiddenKey(value) {
     return false;
   }
   return Object.entries(value).some(([key, child]) => {
-    const normalized = key.toLowerCase();
-    return FORBIDDEN_KEY_PARTS.some((part) => normalized.includes(part))
-      || FORBIDDEN_AUTHORITY_KEYS.has(normalized)
+    const normalized = key.toLowerCase().replace(/[_-]/g, '');
+    return FORBIDDEN_KEYS.has(normalized)
       || containsForbiddenKey(child);
   });
 }
@@ -487,14 +473,25 @@ function assertKeys(value, allowed, label, optional = false) {
   }
 }
 
-function assertExactObject(value, keys, expected, label) {
+function selectFields(value, required, label, optional = []) {
   assertObject(value, label);
-  assertKeys(value, keys, label);
+  if (!required.every((key) => Object.hasOwn(value, key))) {
+    throw new Error(`${label} is missing required fields`);
+  }
+  return Object.fromEntries(
+    [...required, ...optional.filter((key) => Object.hasOwn(value, key))]
+      .map((key) => [key, value[key]]),
+  );
+}
+
+function selectMatchingFields(value, keys, expected, label) {
+  const selected = selectFields(value, keys, label);
   for (const [key, expectedValue] of Object.entries(expected)) {
-    if (value[key] !== expectedValue) {
+    if (selected[key] !== expectedValue) {
       throw new Error(`${label} mismatch`);
     }
   }
+  return selected;
 }
 
 function isDateTime(value) {
