@@ -3,7 +3,11 @@
 </p>
 
 <p align="center">
-  <img src="Resources/AppIcon.png" width="128" alt="OPL Fleet Agent app icon">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-fleet-agent-logo-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-fleet-agent-logo.png" />
+    <img src="assets/branding/opl-fleet-agent-logo.png" alt="OPL Fleet Agent app icon" width="128" />
+  </picture>
 </p>
 
 <h1 align="center">OPL Fleet Agent</h1>
