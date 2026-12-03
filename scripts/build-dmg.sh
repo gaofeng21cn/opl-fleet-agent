@@ -30,13 +30,34 @@ ditto "$DIST_DIR/$APP_NAME" "$STAGING_DIR/$APP_NAME"
 ln -s /Applications "$STAGING_DIR/Applications"
 
 rm -f "$DMG_PATH" "$CHECKSUM_PATH"
-hdiutil create \
-  -volname "OPL Fleet Agent" \
-  -srcfolder "$STAGING_DIR" \
-  -format UDZO \
-  -ov \
-  "$DMG_PATH"
-hdiutil verify "$DMG_PATH"
+for attempt in 1 2 3 4 5; do
+  if hdiutil create \
+    -volname "OPL Fleet Agent" \
+    -srcfolder "$STAGING_DIR" \
+    -format UDZO \
+    -ov \
+    "$DMG_PATH"; then
+    break
+  fi
+  if [[ "$attempt" -eq 5 ]]; then
+    echo "hdiutil create failed after 5 attempts: $DMG_PATH" >&2
+    exit 1
+  fi
+  rm -f "$DMG_PATH"
+  sleep "$attempt"
+done
+
+sync
+for attempt in 1 2 3 4 5; do
+  if hdiutil verify "$DMG_PATH"; then
+    break
+  fi
+  if [[ "$attempt" -eq 5 ]]; then
+    echo "hdiutil verify failed after 5 attempts: $DMG_PATH" >&2
+    exit 1
+  fi
+  sleep "$attempt"
+done
 
 if [[ "$SIGNING_IDENTITY" != "-" ]]; then
   codesign --force --sign "$SIGNING_IDENTITY" --timestamp "$DMG_PATH"
