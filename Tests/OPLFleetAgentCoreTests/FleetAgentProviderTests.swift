@@ -284,15 +284,15 @@ final class FleetAgentProviderTests: XCTestCase {
       return XCTFail("Expected a valid sanitized last-known sample")
     }
     XCTAssertEqual(sample.payload.windows.oneMinute.tokenRatePerSecond, 10)
-    let cacheObject = try XCTUnwrap(
+    var cacheObject = try XCTUnwrap(
       JSONSerialization.jsonObject(with: Data(contentsOf: cacheURL)) as? [String: Any]
     )
-    XCTAssertEqual(Set(cacheObject.keys), ["last_observed_at", "payload"])
-    XCTAssertFalse(
-      recursiveKeys(cacheObject).contains(where: { key in
-        ["prompt", "response", "session", "path", "address", "credential", "secret"]
-          .contains(where: key.contains)
-      }))
+    var payload = try XCTUnwrap(cacheObject["payload"] as? [String: Any])
+    payload["host_memory_percent"] = 57
+    payload["harnesses"] = ["codex": ["active_sessions": 2]]
+    cacheObject["payload"] = payload
+    try JSONSerialization.data(withJSONObject: cacheObject).write(to: cacheURL)
+    XCTAssertEqual(store.load(now: observedAt.addingTimeInterval(60)), .available(sample))
 
     XCTAssertEqual(
       store.load(now: observedAt.addingTimeInterval(FleetAgentLastKnownStore.ttlSeconds + 1)),

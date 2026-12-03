@@ -498,12 +498,13 @@ public struct FleetAgentLastKnownStore: Sendable {
   public static let ttlSeconds: TimeInterval = 15 * 60
 
   private static let maximumBytes = 65_536
-  private static let forbiddenKeyParts = [
-    "prompt", "response", "session", "path", "address", "credential", "secret", "raw_log",
-    "rawlog",
-  ]
-  private static let forbiddenAuthorityKeys: Set<String> = [
-    "admission", "lease", "dispatch", "task_completion", "completion_verdict",
+  private static let forbiddenKeys: Set<String> = [
+    "prompt", "promptbody", "response", "responsebody", "session",
+    "sessionid", "path", "filepath", "address", "ipaddress",
+    "rawlog", "credential", "credentials", "secret", "clientsecret",
+    "token", "accesstoken", "refreshtoken", "bearertoken", "apikey",
+    "password", "authorization", "privatekey", "admission", "lease",
+    "dispatch", "taskcompletion", "completionverdict",
   ]
 
   private let url: URL
@@ -574,7 +575,7 @@ public struct FleetAgentLastKnownStore: Sendable {
       remove()
       return .privacyRejected
     }
-    guard Self.hasExactCacheShape(object) else {
+    guard Self.hasRequiredCacheFields(object) else {
       remove()
       return .invalid
     }
@@ -657,39 +658,35 @@ public struct FleetAgentLastKnownStore: Sendable {
     }
     guard let dictionary = value as? [String: Any] else { return false }
     return dictionary.contains { key, child in
-      let normalized = key.lowercased()
-      return forbiddenKeyParts.contains(where: normalized.contains)
-        || forbiddenAuthorityKeys.contains(normalized)
-        || containsForbiddenKey(child)
+      let normalized = key.lowercased().filter { $0 != "_" && $0 != "-" }
+      return forbiddenKeys.contains(normalized) || containsForbiddenKey(child)
     }
   }
 
-  private static func hasExactCacheShape(_ value: Any) -> Bool {
+  private static func hasRequiredCacheFields(_ value: Any) -> Bool {
     guard
       let root = value as? [String: Any],
-      Set(root.keys) == ["last_observed_at", "payload"]
-        || Set(root.keys) == ["binding", "last_observed_at", "payload"],
+      root["last_observed_at"] != nil,
       let payload = root["payload"] as? [String: Any],
-      Set(payload.keys) == [
+      Set([
         "collection_status", "windows", "active_conversation_count", "host_cpu_percent",
         "host_network_receive_bytes_per_second", "host_network_transmit_bytes_per_second",
         "host_capability_flags",
-      ],
+      ]).isSubset(of: payload.keys),
       let windows = payload["windows"] as? [String: Any],
-      Set(windows.keys) == ["one_minute", "five_minutes"],
-      hasExactWindowShape(windows["one_minute"]),
-      hasExactWindowShape(windows["five_minutes"])
+      hasRequiredWindowFields(windows["one_minute"]),
+      hasRequiredWindowFields(windows["five_minutes"])
     else {
       return false
     }
     return true
   }
 
-  private static func hasExactWindowShape(_ value: Any?) -> Bool {
+  private static func hasRequiredWindowFields(_ value: Any?) -> Bool {
     guard let window = value as? [String: Any] else { return false }
-    return Set(window.keys) == [
+    return Set([
       "window_seconds", "token_rate_per_second", "request_rate_per_minute",
-    ]
+    ]).isSubset(of: window.keys)
   }
 
   private static func isValid(_ payload: FleetAgentTelemetryPayload) -> Bool {

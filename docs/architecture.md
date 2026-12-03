@@ -114,6 +114,9 @@ identity read.
 with `node.stable_node_id` and `node.agent_version` when correlating a view with
 an Agent read; two independent refreshes need not have identical sample times.
 Stale fallback retains its original sample time and is never relabeled as fresh.
+The cache readers and Package adapter validate required fields and ignore
+extensions. The adapter emits only validated observations. Explicit credential,
+private-data, and control-plane fields are rejected anywhere in the input.
 The last-known cache is bound to a digest of the node identity and selected
 source configuration. A changed node, changed source toggle/path, or an older
 unbound cache cannot supply fallback metrics for the current read.

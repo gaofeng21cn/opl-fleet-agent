@@ -336,27 +336,15 @@ public sealed class FleetAgentLastKnownStore
     public static readonly TimeSpan TimeToLive = TimeSpan.FromMinutes(15);
 
     private const int MaximumBytes = 65_536;
-    private static readonly string[] ForbiddenKeyParts =
-    [
-        "prompt",
-        "response",
-        "session",
-        "path",
-        "address",
-        "credential",
-        "secret",
-        "raw_log",
-        "rawlog",
-    ];
-    private static readonly HashSet<string> ForbiddenAuthorityKeys =
-        new(StringComparer.Ordinal)
-        {
-            "admission",
-            "lease",
-            "dispatch",
-            "task_completion",
-            "completion_verdict",
-        };
+    private static readonly HashSet<string> ForbiddenKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "prompt", "promptbody", "response", "responsebody", "session",
+        "sessionid", "path", "filepath", "address", "ipaddress",
+        "rawlog", "credential", "credentials", "secret", "clientsecret",
+        "token", "accesstoken", "refreshtoken", "bearertoken", "apikey",
+        "password", "authorization", "privatekey", "admission", "lease",
+        "dispatch", "taskcompletion", "completionverdict",
+    };
 
     private readonly string path;
     private readonly AmbientOpsMachineIdentity identity;
@@ -436,7 +424,7 @@ public sealed class FleetAgentLastKnownStore
                 Remove();
                 return new(FleetAgentLastKnownLoadState.PrivacyRejected);
             }
-            if (!HasExactCacheShape(document.RootElement))
+            if (!HasRequiredCacheFields(document.RootElement))
             {
                 Remove();
                 return new(FleetAgentLastKnownLoadState.Invalid);
@@ -549,10 +537,8 @@ public sealed class FleetAgentLastKnownStore
         }
         foreach (var property in value.EnumerateObject())
         {
-            var normalized = property.Name.ToLowerInvariant();
-            if (ForbiddenKeyParts.Any(part =>
-                    normalized.Contains(part, StringComparison.Ordinal)) ||
-                ForbiddenAuthorityKeys.Contains(normalized) ||
+            var normalized = property.Name.Replace("_", "").Replace("-", "");
+            if (ForbiddenKeys.Contains(normalized) ||
                 ContainsForbiddenKey(property.Value))
             {
                 return true;
@@ -561,11 +547,11 @@ public sealed class FleetAgentLastKnownStore
         return false;
     }
 
-    private static bool HasExactCacheShape(JsonElement root)
+    private static bool HasRequiredCacheFields(JsonElement root)
     {
-        if (!HasExactProperties(root, "observation_binding", "last_observed_at", "payload") ||
+        if (!HasRequiredProperties(root, "observation_binding", "last_observed_at", "payload") ||
             !root.TryGetProperty("payload", out var payload) ||
-            !HasExactProperties(
+            !HasRequiredProperties(
                 payload,
                 "collection_status",
                 "windows",
@@ -575,32 +561,31 @@ public sealed class FleetAgentLastKnownStore
                 "host_network_transmit_bytes_per_second",
                 "host_capability_flags") ||
             !payload.TryGetProperty("windows", out var windows) ||
-            !HasExactProperties(windows, "one_minute", "five_minutes") ||
+            windows.ValueKind != JsonValueKind.Object ||
             !windows.TryGetProperty("one_minute", out var oneMinute) ||
             !windows.TryGetProperty("five_minutes", out var fiveMinutes))
         {
             return false;
         }
-        return HasExactProperties(
+        return HasRequiredProperties(
                 oneMinute,
                 "window_seconds",
                 "token_rate_per_second",
                 "request_rate_per_minute") &&
-            HasExactProperties(
+            HasRequiredProperties(
                 fiveMinutes,
                 "window_seconds",
                 "token_rate_per_second",
                 "request_rate_per_minute");
     }
 
-    private static bool HasExactProperties(JsonElement value, params string[] expected)
+    private static bool HasRequiredProperties(JsonElement value, params string[] expected)
     {
         if (value.ValueKind != JsonValueKind.Object)
         {
             return false;
         }
-        return value.EnumerateObject().Select(item => item.Name).ToHashSet(StringComparer.Ordinal)
-            .SetEquals(expected);
+        return expected.All(key => value.TryGetProperty(key, out _));
     }
 
     private static bool IsValid(FleetAgentTelemetryPayload payload) =>
