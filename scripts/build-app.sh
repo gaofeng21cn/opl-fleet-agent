@@ -74,7 +74,15 @@ ditto "$BIN_DIR/OPLFleetAgent" "$APP_DIR/Contents/MacOS/OPLFleetAgent"
 ditto "$BIN_DIR/OPLFleetAgentProvider" "$APP_DIR/Contents/MacOS/OPLFleetAgentProvider"
 ditto "$SPARKLE_FRAMEWORK_SRC" "$APP_DIR/Contents/Frameworks/Sparkle.framework"
 ditto "$ROOT_DIR/Resources/Info.plist" "$APP_DIR/Contents/Info.plist"
-iconutil -c icns "$ICONSET_DIR" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
+if ! iconutil -c icns "$ICONSET_DIR" -o "$APP_DIR/Contents/Resources/AppIcon.icns" 2>/dev/null; then
+  python3 - "$ICONSET_DIR" "$APP_DIR/Contents/Resources/AppIcon.icns" <<'PY'
+import os, struct, sys
+d, out = sys.argv[1], sys.argv[2]
+entries = [(b"icp4","icon_16x16.png"),(b"ic11","icon_16x16@2x.png"),(b"icp5","icon_32x32.png"),(b"ic12","icon_32x32@2x.png"),(b"ic07","icon_128x128.png"),(b"ic13","icon_128x128@2x.png"),(b"ic08","icon_256x256.png"),(b"ic14","icon_256x256@2x.png"),(b"ic09","icon_512x512.png"),(b"ic10","icon_512x512@2x.png")]
+body = b"".join(t + struct.pack(">I", 8 + len(b)) + b for t, f in entries for b in [open(os.path.join(d, f), "rb").read()])
+open(out, "wb").write(b"icns" + struct.pack(">I", 8 + len(body)) + body)
+PY
+fi
 
 if [[ -n "${OPL_FLEET_AGENT_ARCHS:-}" ]]; then
   for ARCH in ${=OPL_FLEET_AGENT_ARCHS}; do

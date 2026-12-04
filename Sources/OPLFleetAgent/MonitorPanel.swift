@@ -33,7 +33,18 @@ struct MonitorPanel: View {
     OPLMenuBarHeader(
       title: OPLFleetAgentProtocol.productName,
       subtitle: "\(statusText) · \(store.snapshot.generatedAt.formatted(date: .omitted, time: .shortened))",
-      statusColor: statusColor
+      statusColor: statusColor,
+      icon: {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .fill(.quaternary.opacity(0.65))
+          .frame(width: OPLMenuBarStyle.appIconSize, height: OPLMenuBarStyle.appIconSize)
+          .overlay {
+            Image(systemName: "waveform.path.ecg")
+              .font(.system(size: 15, weight: .semibold))
+              .foregroundStyle(Color.accentColor)
+          }
+          .accessibilityHidden(true)
+      }
     ) {
       HStack(spacing: 4) {
         HeaderIconButton(
@@ -102,10 +113,10 @@ struct MonitorPanel: View {
       }
 
       HStack(spacing: 0) {
-        RateColumn(title: "输入", value: metrics.inputTokensPerSecond, color: .blue)
-        RateColumn(title: "缓存", value: metrics.cachedInputTokensPerSecond, color: .teal)
-        RateColumn(title: "输出", value: metrics.outputTokensPerSecond, color: .orange)
-        RateColumn(title: "推理", value: metrics.reasoningTokensPerSecond, color: .purple)
+        RateColumn(title: "输入", value: metrics.inputTokensPerSecond, color: .accentColor)
+        RateColumn(title: "缓存", value: metrics.cachedInputTokensPerSecond, color: .accentColor.opacity(0.65))
+        RateColumn(title: "输出", value: metrics.outputTokensPerSecond, color: .secondary)
+        RateColumn(title: "推理", value: metrics.reasoningTokensPerSecond, color: .secondary.opacity(0.65))
       }
 
       HStack(spacing: 16) {
