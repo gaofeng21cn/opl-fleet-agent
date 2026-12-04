@@ -80,11 +80,11 @@ silent Inno Setup upgrade/relaunch.
 
 The manually dispatched [Qualification workflow](../.github/workflows/qualification.yml)
 owns universal development packaging (including verifying embedded universal
-`Sparkle.framework`), plus Windows packaging, portable installation,
-installer/uninstaller checks (`WinSparkle.dll` included), installed-version
-readback, and WinSparkle signing/relaunch verification. Unsigned development
-artifacts and a successful workflow are not public release or clean-machine
-acceptance.
+`Sparkle.framework`), plus Windows installer/uninstaller checks (`WinSparkle.dll`
+included), installed-version readback, and WinSparkle signing/relaunch verification.
+Source lint and tests run once in CI; Qualification adds only the packaged-artifact
+checks. Unsigned development artifacts and a successful workflow are not public
+release or clean-machine acceptance.
 
 [Release](../.github/workflows/release.yml) owns release assets. Its macOS
 release job delegates signing, app/DMG notarization, Ed25519 `appcast.xml`

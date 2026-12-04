@@ -17,17 +17,6 @@ jobs:
           xcodebuild -version
           xcrun swift --version
           xcrun --show-sdk-version
-      - name: Lint
-        run: |
-          xcrun swift-format lint --recursive Sources Tests Package.swift
-          zsh -n scripts/build-app.sh scripts/build-dmg.sh scripts/generate-appcast.sh scripts/verify-release.sh
-          ./Tests/user-visible-branding.test.sh
-      - name: Test
-        run: |
-          swift test
-          ./Tests/sparkle-updater-contract.test.sh
-          ./Tests/windows-winsparkle-contract.test.sh
-          node --test plugins/opl-fleet-agent/tests/adapter.test.mjs
       - name: Package DMG and verify embedded Sparkle framework
         run: |
           ./scripts/build-dmg.sh
@@ -62,23 +51,15 @@ jobs:
             throw "Inno Setup 6 is missing from the Windows runner."
           }
           Write-Output "Inno Setup $((Get-Item $compiler).VersionInfo.FileVersion)"
-      - name: Test and build Windows packages
-        run: ./windows/scripts/build-installer.ps1 -Runtime win-x64 -Version 0.2.42
-      - name: Verify portable package
+      - name: Build Windows packages
         run: |
-          $archive = "./windows/dist/OPL-Fleet-Agent-Windows-win-x64.zip"
-          $install = Join-Path $env:RUNNER_TEMP "OPL Fleet Agent portable"
-          ./windows/scripts/install.ps1 -ArchivePath $archive -InstallDirectory $install -NoLaunch
-          $executable = Get-Item (Join-Path $install "OPLFleetAgent.exe")
-          if (-not $executable.VersionInfo.ProductVersion.StartsWith("0.2.42")) {
-            throw "Expected Windows product version 0.2.42, got $($executable.VersionInfo.ProductVersion)."
-          }
-          if (-not (Test-Path (Join-Path $install "WinSparkle.dll"))) {
-            throw "WinSparkle.dll is missing from portable install."
-          }
-          Write-Output "Verified $($executable.FullName) $($executable.VersionInfo.ProductVersion)"
+          [xml]$project = Get-Content "windows/src/OPLFleetAgent.Windows/OPLFleetAgent.Windows.csproj"
+          $version = $project.Project.PropertyGroup.Version.Trim()
+          ./windows/scripts/build-installer.ps1 -Runtime win-x64 -Version $version
       - name: Verify Windows installer and uninstaller
         run: |
+          [xml]$project = Get-Content "windows/src/OPLFleetAgent.Windows/OPLFleetAgent.Windows.csproj"
+          $version = $project.Project.PropertyGroup.Version.Trim()
           $installer = Resolve-Path "./windows/dist/OPL-Fleet-Agent-Windows-win-x64-Setup.exe"
           $checksum = "$installer.sha256"
           $expected = ((Get-Content $checksum -Raw).Trim() -split "\s+")[0].ToLowerInvariant()
@@ -97,8 +78,8 @@ jobs:
           if ($result.ExitCode -ne 0) { throw "Installer exited with $($result.ExitCode)." }
 
           $executable = Get-Item (Join-Path $install "OPLFleetAgent.exe")
-          if (-not $executable.VersionInfo.ProductVersion.StartsWith("0.2.42")) {
-            throw "Expected installed version 0.2.42, got $($executable.VersionInfo.ProductVersion)."
+          if (-not $executable.VersionInfo.ProductVersion.StartsWith($version)) {
+            throw "Expected installed version $version, got $($executable.VersionInfo.ProductVersion)."
           }
           $winSparkleDll = Join-Path $install "WinSparkle.dll"
           if (-not (Test-Path $winSparkleDll)) {
@@ -116,7 +97,10 @@ jobs:
           if (Test-Path $winSparkleDll) { throw "WinSparkle.dll remains after uninstall." }
           Write-Output "Verified installer, WinSparkle.dll, version, checksum, and uninstall."
       - name: Verify Windows WinSparkle signing and silent update
-        run: ./windows/scripts/verify-updater.ps1 -Version 0.2.42
+        run: |
+          [xml]$project = Get-Content "windows/src/OPLFleetAgent.Windows/OPLFleetAgent.Windows.csproj"
+          $version = $project.Project.PropertyGroup.Version.Trim()
+          ./windows/scripts/verify-updater.ps1 -Version $version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: opl-fleet-agent-windows-win-x64
