@@ -67,6 +67,7 @@ already present in local session logs easier to see.
 
 - Rolling token rates for `1m`, `5m`, `30m`, and `1h`
 - Combined menu-bar rate plus per-source `Codex` and `Antigravity` breakdown and toggles on macOS
+- Pluggable, fail-open dual-track fuel & subscription quota windows on macOS across separate `Codex`, `Antigravity`, and `Gemini App` pools (plus active local `Gemini App` task counts; unconfigured or offline external quota plugins hide silently without errors)
 - Input, cached-input, output, and reasoning breakdowns
 - Requests per minute, active sessions, and cache ratio
 - Configurable refresh cadence (`5s`, `15s`, `30s`, or `1min` on macOS)

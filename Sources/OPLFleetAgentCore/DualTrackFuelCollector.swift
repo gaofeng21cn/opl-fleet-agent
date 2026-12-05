@@ -40,6 +40,7 @@ public struct AgentFuelStatus: Codable, Equatable, Identifiable, Sendable {
   public let primaryWindow: SubscriptionRateWindow?
   public let secondaryWindow: SubscriptionRateWindow?
   public let backupSubscriptionAvailable: Bool
+  public let sourcePluginID: String?
 
   public init(
     providerID: String,
@@ -49,7 +50,8 @@ public struct AgentFuelStatus: Codable, Equatable, Identifiable, Sendable {
     accountOrEndpointLabel: String? = nil,
     primaryWindow: SubscriptionRateWindow? = nil,
     secondaryWindow: SubscriptionRateWindow? = nil,
-    backupSubscriptionAvailable: Bool = false
+    backupSubscriptionAvailable: Bool = false,
+    sourcePluginID: String? = nil
   ) {
     self.providerID = providerID
     self.displayName = displayName
@@ -59,29 +61,52 @@ public struct AgentFuelStatus: Codable, Equatable, Identifiable, Sendable {
     self.primaryWindow = primaryWindow
     self.secondaryWindow = secondaryWindow
     self.backupSubscriptionAvailable = backupSubscriptionAvailable
+    self.sourcePluginID = sourcePluginID
   }
 }
 
-/// Inspects local CLI configurations, native session rate-limit headers, optional `CodexBar` local cache,
-/// and `模型网关 Companion` routing metadata to distinguish Subscription rate-limit windows from API-Key / Gateway quotas.
-/// Never logs, persists, or transmits raw tokens, API keys, or conversation content.
+/// Inspects local configurations, pluggable fail-open quota plugins (`FuelQuotaPlugin`),
+/// and `模型网关 Companion` routing metadata across three independent pools (`codex`, `antigravity`, `gemini_app`)
+/// plus optional `claude`. Missing or inactive plugins fail open silently without error.
 public struct DualTrackFuelCollector: Sendable {
   public let homeDirectory: URL
   public let codexHome: URL
   public let claudeHome: URL
   public let codexBarCacheURL: URL?
+  public let plugins: [any FuelQuotaPlugin]
 
   public init(
     homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
     codexHome: URL? = nil,
     claudeHome: URL? = nil,
-    codexBarCacheURL: URL? = nil
+    codexBarCacheURL: URL? = nil,
+    sidecarDirectoryURL: URL? = nil,
+    enableLiveAntigravityServerProbe: Bool = true,
+    snapshotTTL: TimeInterval = 45 * 60,
+    plugins: [any FuelQuotaPlugin]? = nil
   ) {
-    self.homeDirectory = homeDirectory
-    self.codexHome = codexHome ?? homeDirectory.appendingPathComponent(".codex", isDirectory: true)
-    self.claudeHome =
+    let resolvedCodexHome =
+      codexHome ?? homeDirectory.appendingPathComponent(".codex", isDirectory: true)
+    let resolvedClaudeHome =
       claudeHome ?? homeDirectory.appendingPathComponent(".claude", isDirectory: true)
+    let resolvedSidecarDir =
+      sidecarDirectoryURL
+      ?? SidecarDirectoryQuotaPlugin.defaultDirectoryURL(homeDirectory: homeDirectory)
+    self.homeDirectory = homeDirectory
+    self.codexHome = resolvedCodexHome
+    self.claudeHome = resolvedClaudeHome
     self.codexBarCacheURL = codexBarCacheURL
+    self.plugins =
+      plugins ?? [
+        SidecarDirectoryQuotaPlugin(directoryURL: resolvedSidecarDir, snapshotTTL: snapshotTTL),
+        AntigravityLocalServerQuotaPlugin(enableLiveProcessProbe: enableLiveAntigravityServerProbe),
+        CodexBarQuotaPlugin(
+          homeDirectory: homeDirectory,
+          explicitCacheURL: codexBarCacheURL,
+          snapshotTTL: snapshotTTL
+        ),
+        CodexSessionQuotaPlugin(codexHome: resolvedCodexHome),
+      ]
   }
 
   public func collect(
@@ -89,44 +114,60 @@ public struct DualTrackFuelCollector: Sendable {
     gatewayOriginHost: String = "gateway.medopl.com",
     now: Date = Date()
   ) -> [AgentFuelStatus] {
-    let externalWindows = readCodexBarCacheWindows(now: now)
     var results: [AgentFuelStatus] = []
 
-    results.append(
-      collectCodexFuel(
-        gatewayRoutingOverride: gatewayRoutingModes["codex"],
-        gatewayOriginHost: gatewayOriginHost,
-        codexBarWindows: externalWindows["codex"],
-        now: now
-      )
-    )
-
-    if let claude = collectClaudeFuel(
-      gatewayRoutingOverride: gatewayRoutingModes["claude"],
+    if let codex = collectCodexFuel(
+      gatewayRoutingOverride: gatewayRoutingModes[FuelProviderID.codex],
       gatewayOriginHost: gatewayOriginHost,
-      codexBarWindows: externalWindows["claude"]
+      pluginSnapshot: resolvePluginQuota(for: FuelProviderID.codex, now: now)
     ) {
-      results.append(claude)
+      results.append(codex)
     }
 
-    if let agy = collectAntigravityFuel(
-      gatewayRoutingOverride: gatewayRoutingModes["agy"],
-      codexBarWindows: externalWindows["gemini"] ?? externalWindows["antigravity"]
+    if let antigravity = collectAntigravityFuel(
+      gatewayRoutingOverride: gatewayRoutingModes[FuelProviderID.antigravity]
+        ?? gatewayRoutingModes["agy"],
+      pluginSnapshot: resolvePluginQuota(for: FuelProviderID.antigravity, now: now)
     ) {
-      results.append(agy)
+      results.append(antigravity)
+    }
+
+    if let geminiApp = collectGeminiAppFuel(
+      pluginSnapshot: resolvePluginQuota(for: FuelProviderID.geminiApp, now: now)
+    ) {
+      results.append(geminiApp)
+    }
+
+    if let claude = collectClaudeFuel(
+      gatewayRoutingOverride: gatewayRoutingModes[FuelProviderID.claude],
+      gatewayOriginHost: gatewayOriginHost,
+      pluginSnapshot: resolvePluginQuota(for: FuelProviderID.claude, now: now)
+    ) {
+      results.append(claude)
     }
 
     return results
   }
 
-  // MARK: - Codex (Subscription 5h/7d Window vs. 模型网关 API Key vs. Custom API Key)
+  public func resolvePluginQuota(
+    for providerID: String,
+    now: Date = Date()
+  ) -> FuelQuotaPluginSnapshot? {
+    for plugin in plugins where plugin.supportedProviderIDs.contains(providerID) {
+      if let snapshot = plugin.fetchQuota(for: providerID, now: now), snapshot.hasWindows {
+        return snapshot
+      }
+    }
+    return nil
+  }
+
+  // MARK: - Codex
 
   private func collectCodexFuel(
     gatewayRoutingOverride: String?,
     gatewayOriginHost: String,
-    codexBarWindows: (SubscriptionRateWindow?, SubscriptionRateWindow?)?,
-    now: Date
-  ) -> AgentFuelStatus {
+    pluginSnapshot: FuelQuotaPluginSnapshot?
+  ) -> AgentFuelStatus? {
     let configURL = codexHome.appendingPathComponent("config.toml")
     let authURL = codexHome.appendingPathComponent("auth.json")
     let configText = (try? String(contentsOf: configURL, encoding: .utf8)) ?? ""
@@ -168,17 +209,18 @@ public struct DualTrackFuelCollector: Sendable {
       )
     }
 
-    if hasOAuthSubscription {
-      let sessionWindows = readLatestCodexSessionRateLimits(now: now)
-      let primary = codexBarWindows?.0 ?? sessionWindows.0
-      let secondary = codexBarWindows?.1 ?? sessionWindows.1
+    if let pluginSnapshot, pluginSnapshot.hasWindows,
+      hasOAuthSubscription || gatewayRoutingOverride == "official_subscription"
+        || activeEndpointHost == nil
+    {
       return AgentFuelStatus(
-        providerID: "codex",
+        providerID: FuelProviderID.codex,
         displayName: "Codex CLI",
         billingMode: .officialSubscription,
         accountOrEndpointLabel: "ChatGPT 官方订阅",
-        primaryWindow: primary,
-        secondaryWindow: secondary
+        primaryWindow: pluginSnapshot.primaryWindow,
+        secondaryWindow: pluginSnapshot.secondaryWindow,
+        sourcePluginID: pluginSnapshot.pluginID
       )
     }
 
@@ -191,24 +233,20 @@ public struct DualTrackFuelCollector: Sendable {
       )
     }
 
-    return AgentFuelStatus(
-      providerID: "codex",
-      displayName: "Codex CLI",
-      billingMode: .unconfigured
-    )
+    return nil
   }
 
-  // MARK: - Claude Code (Subscription vs. 模型网关 API Key vs. Custom API Key)
+  // MARK: - Claude Code
 
   private func collectClaudeFuel(
     gatewayRoutingOverride: String?,
     gatewayOriginHost: String,
-    codexBarWindows: (SubscriptionRateWindow?, SubscriptionRateWindow?)?
+    pluginSnapshot: FuelQuotaPluginSnapshot?
   ) -> AgentFuelStatus? {
     let settingsURL = claudeHome.appendingPathComponent("settings.json")
     let credsURL = claudeHome.appendingPathComponent(".credentials.json")
     let claudeExists = FileManager.default.fileExists(atPath: claudeHome.path)
-    guard claudeExists || gatewayRoutingOverride != nil || codexBarWindows != nil else {
+    guard claudeExists || gatewayRoutingOverride != nil || pluginSnapshot != nil else {
       return nil
     }
 
@@ -218,13 +256,13 @@ public struct DualTrackFuelCollector: Sendable {
       in: .whitespacesAndNewlines)
     let baseHost = baseURLString.flatMap { URL(string: $0)?.host }
     let hasSubCreds =
-      FileManager.default.fileExists(atPath: credsURL.path) || codexBarWindows != nil
+      FileManager.default.fileExists(atPath: credsURL.path) || pluginSnapshot != nil
 
     if gatewayRoutingOverride == "gateway_active"
       || (baseHost?.lowercased().contains(gatewayOriginHost.lowercased()) == true)
     {
       return AgentFuelStatus(
-        providerID: "claude",
+        providerID: FuelProviderID.claude,
         displayName: "Claude Code",
         billingMode: .oplGatewayAPIKey,
         gatewayGroupSlug: "claude",
@@ -235,7 +273,7 @@ public struct DualTrackFuelCollector: Sendable {
 
     if let baseHost, !baseHost.lowercased().contains("anthropic.com") {
       return AgentFuelStatus(
-        providerID: "claude",
+        providerID: FuelProviderID.claude,
         displayName: "Claude Code",
         billingMode: .customAPIKey,
         accountOrEndpointLabel: "API Key · \(baseHost)",
@@ -243,14 +281,17 @@ public struct DualTrackFuelCollector: Sendable {
       )
     }
 
-    if hasSubCreds || gatewayRoutingOverride == "official_subscription" {
+    if let pluginSnapshot, pluginSnapshot.hasWindows,
+      hasSubCreds || gatewayRoutingOverride == "official_subscription"
+    {
       return AgentFuelStatus(
-        providerID: "claude",
+        providerID: FuelProviderID.claude,
         displayName: "Claude Code",
         billingMode: .officialSubscription,
         accountOrEndpointLabel: "Claude 官方订阅",
-        primaryWindow: codexBarWindows?.0,
-        secondaryWindow: codexBarWindows?.1
+        primaryWindow: pluginSnapshot.primaryWindow,
+        secondaryWindow: pluginSnapshot.secondaryWindow,
+        sourcePluginID: pluginSnapshot.pluginID
       )
     }
 
@@ -266,11 +307,11 @@ public struct DualTrackFuelCollector: Sendable {
     return nil
   }
 
-  // MARK: - Antigravity / Gemini
+  // MARK: - Antigravity & Gemini App (Strictly Separated Pools)
 
   private func collectAntigravityFuel(
     gatewayRoutingOverride: String?,
-    codexBarWindows: (SubscriptionRateWindow?, SubscriptionRateWindow?)?
+    pluginSnapshot: FuelQuotaPluginSnapshot?
   ) -> AgentFuelStatus? {
     let oplAgyCreds = homeDirectory.appendingPathComponent(
       ".opl/state/gateway/gemini-credentials.json")
@@ -278,155 +319,58 @@ public struct DualTrackFuelCollector: Sendable {
     let agyCliDir = homeDirectory.appendingPathComponent(
       ".gemini/antigravity-cli", isDirectory: true)
 
+    let hasLocalAntigravity =
+      FileManager.default.fileExists(atPath: agyDir.path)
+      || FileManager.default.fileExists(atPath: agyCliDir.path)
+
     if gatewayRoutingOverride == "gateway_active"
       || FileManager.default.fileExists(atPath: oplAgyCreds.path)
     {
       return AgentFuelStatus(
-        providerID: "agy",
-        displayName: "Antigravity (Gemini)",
+        providerID: FuelProviderID.antigravity,
+        displayName: "Antigravity",
         billingMode: .oplGatewayAPIKey,
         gatewayGroupSlug: "gemini",
         accountOrEndpointLabel: "模型网关 · Gemini 组",
-        backupSubscriptionAvailable: FileManager.default.fileExists(atPath: agyDir.path)
+        backupSubscriptionAvailable: hasLocalAntigravity || pluginSnapshot != nil
       )
     }
 
-    if FileManager.default.fileExists(atPath: agyDir.path)
-      || FileManager.default.fileExists(atPath: agyCliDir.path)
-      || codexBarWindows != nil
-    {
+    if let pluginSnapshot, pluginSnapshot.hasWindows {
       return AgentFuelStatus(
-        providerID: "agy",
-        displayName: "Antigravity (Gemini)",
+        providerID: FuelProviderID.antigravity,
+        displayName: "Antigravity",
         billingMode: .officialSubscription,
-        accountOrEndpointLabel: "Google AI 订阅",
-        primaryWindow: codexBarWindows?.0,
-        secondaryWindow: codexBarWindows?.1
+        accountOrEndpointLabel: "Google AI 订阅 · Antigravity",
+        primaryWindow: pluginSnapshot.primaryWindow,
+        secondaryWindow: pluginSnapshot.secondaryWindow,
+        sourcePluginID: pluginSnapshot.pluginID
       )
     }
 
     return nil
   }
 
-  // MARK: - Native Codex Session `rate_limits` Reader (Zero Network, Zero Token Exposure)
-
-  private func readLatestCodexSessionRateLimits(
-    now: Date
-  ) -> (SubscriptionRateWindow?, SubscriptionRateWindow?) {
-    let sessionsRoot = codexHome.appendingPathComponent("sessions", isDirectory: true)
-    guard
-      let enumerator = FileManager.default.enumerator(
-        at: sessionsRoot,
-        includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
-        options: [.skipsHiddenFiles]
-      )
-    else {
-      return (nil, nil)
+  private func collectGeminiAppFuel(
+    pluginSnapshot: FuelQuotaPluginSnapshot?
+  ) -> AgentFuelStatus? {
+    guard let pluginSnapshot, pluginSnapshot.hasWindows else {
+      return nil
     }
-
-    var newestFile: (url: URL, mtime: Date)?
-    for case let fileURL as URL in enumerator where fileURL.pathExtension == "jsonl" {
-      guard
-        let vals = try? fileURL.resourceValues(forKeys: [
-          .contentModificationDateKey, .isRegularFileKey,
-        ]),
-        vals.isRegularFile == true,
-        let mtime = vals.contentModificationDate
-      else {
-        continue
-      }
-      if newestFile == nil || mtime > newestFile!.mtime {
-        newestFile = (fileURL, mtime)
-      }
-    }
-
-    guard let target = newestFile?.url,
-      let handle = try? FileHandle(forReadingFrom: target)
-    else {
-      return (nil, nil)
-    }
-    defer { try? handle.close() }
-
-    let fileSize = (try? handle.seekToEnd()) ?? 0
-    let tailBytes: UInt64 = min(fileSize, 98_304)
-    if fileSize > tailBytes {
-      try? handle.seek(toOffset: fileSize - tailBytes)
-    } else {
-      try? handle.seek(toOffset: 0)
-    }
-    guard let chunk = try? handle.readToEnd(),
-      let text = String(data: chunk, encoding: .utf8)
-    else {
-      return (nil, nil)
-    }
-
-    for line in text.split(whereSeparator: \.isNewline).reversed() {
-      guard line.contains("\"rate_limits\""),
-        let lineData = String(line).data(using: .utf8),
-        let obj = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any],
-        let payload = obj["payload"] as? [String: Any]
-      else {
-        continue
-      }
-      let rateLimits =
-        (payload["rate_limits"] as? [String: Any])
-        ?? ((payload["info"] as? [String: Any])?["rate_limits"] as? [String: Any])
-      guard let rateLimits else { continue }
-
-      let primary = Self.parseRateWindow(
-        rateLimits["primary"] as? [String: Any],
-        defaultLabel: "5h 会话窗口",
-        now: now
-      )
-      let secondary = Self.parseRateWindow(
-        rateLimits["secondary"] as? [String: Any],
-        defaultLabel: "7d 周限额",
-        now: now
-      )
-      if primary != nil || secondary != nil {
-        return (primary, secondary)
-      }
-    }
-    return (nil, nil)
-  }
-
-  private func readCodexBarCacheWindows(
-    now: Date
-  ) -> [String: (SubscriptionRateWindow?, SubscriptionRateWindow?)] {
-    let candidates: [URL] = [
-      codexBarCacheURL,
-      homeDirectory.appendingPathComponent(".local/state/codexbar/quota.json"),
-      homeDirectory.appendingPathComponent(
-        "Library/Application Support/CodexBar/quota-snapshot.json"),
-    ].compactMap { $0 }
-
-    for url in candidates {
-      guard let root = Self.readJSONDictionary(at: url),
-        let providers = root["providers"] as? [String: Any]
-      else {
-        continue
-      }
-      var mapped: [String: (SubscriptionRateWindow?, SubscriptionRateWindow?)] = [:]
-      for (key, val) in providers {
-        guard let item = val as? [String: Any] else { continue }
-        let p = Self.parseRateWindow(
-          item["primary"] as? [String: Any], defaultLabel: "5h 会话窗口", now: now)
-        let s = Self.parseRateWindow(
-          item["secondary"] as? [String: Any], defaultLabel: "7d 周限额", now: now)
-        if p != nil || s != nil {
-          mapped[key.lowercased()] = (p, s)
-        }
-      }
-      if !mapped.isEmpty {
-        return mapped
-      }
-    }
-    return [:]
+    return AgentFuelStatus(
+      providerID: FuelProviderID.geminiApp,
+      displayName: "Gemini App",
+      billingMode: .officialSubscription,
+      accountOrEndpointLabel: "Google AI 订阅 · Gemini App",
+      primaryWindow: pluginSnapshot.primaryWindow,
+      secondaryWindow: pluginSnapshot.secondaryWindow,
+      sourcePluginID: pluginSnapshot.pluginID
+    )
   }
 
   // MARK: - Pure Parsing Helpers
 
-  static func parseRateWindow(
+  public static func parseRateWindow(
     _ dict: [String: Any]?,
     defaultLabel: String,
     now: Date
@@ -435,13 +379,15 @@ public struct DualTrackFuelCollector: Sendable {
     let used =
       (dict["used_percent"] as? NSNumber)?.doubleValue
       ?? (dict["usedPercent"] as? NSNumber)?.doubleValue
-    guard let used else { return nil }
+    guard let used, used.isFinite else { return nil }
 
     let windowMinutes =
       (dict["window_minutes"] as? NSNumber)?.intValue
       ?? (dict["windowMinutes"] as? NSNumber)?.intValue
     let label: String
-    if let explicit = dict["label"] as? String, !explicit.isEmpty {
+    if let explicit = dict["label"] as? String, !explicit.isEmpty,
+      explicit.lowercased() != "primary", explicit.lowercased() != "secondary"
+    {
       label = explicit
     } else if let wm = windowMinutes {
       if wm <= 360 {
@@ -461,18 +407,22 @@ public struct DualTrackFuelCollector: Sendable {
     {
       resetsDate = Date(timeIntervalSince1970: epoch > 10_000_000_000 ? epoch / 1000.0 : epoch)
     } else if let iso = (dict["resets_at"] as? String) ?? (dict["resetsAt"] as? String) {
-      resetsDate = ISO8601DateFormatter().date(from: iso)
+      let frac = ISO8601DateFormatter()
+      frac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+      resetsDate = frac.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
     } else if let sec = (dict["resets_in_seconds"] as? NSNumber)?.doubleValue {
       resetsDate = now.addingTimeInterval(sec)
     }
 
     if let resetsDate, resetsDate <= now {
-      // Window already reset! Usage is effectively 0% in the fresh window.
       return SubscriptionRateWindow(
         label: label, usedPercent: 0, resetsAt: resetsDate, resetHint: "已重置")
     }
 
-    let hint = resetsDate.map { formatCountdown(to: $0, from: now) }
+    let hint =
+      (dict["resetHint"] as? String)
+      ?? (dict["reset_hint"] as? String)
+      ?? resetsDate.map { formatCountdown(to: $0, from: now) }
     return SubscriptionRateWindow(
       label: label,
       usedPercent: used,

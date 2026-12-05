@@ -70,6 +70,20 @@ owns Antigravity accounting rules:
   are decoded; `content`, `thinking`, and `tool_calls` are never decoded,
   retained, rendered, or transmitted.
 
+On macOS, [DualTrackFuelCollector](../Sources/OPLFleetAgentCore/DualTrackFuelCollector.swift)
+and [FuelQuotaPlugin](../Sources/OPLFleetAgentCore/FuelQuotaPlugin.swift) maintain
+strictly separate quota pools for `codex`, `antigravity`, and `gemini_app` (plus
+optional `claude`). Every subscription window source conforms to `FuelQuotaPlugin`
+(`CodexSessionQuotaPlugin`, `AntigravityLocalServerQuotaPlugin` probing local
+`127.0.0.1` `RetrieveUserQuotaSummary`/`GetUserStatus`, `CodexBarQuotaPlugin`
+rejecting legacy `gemini-cli` entries while mapping `Gemini App` web snapshots to
+`gemini_app`, and `SidecarDirectoryQuotaPlugin` supporting raw `GXU_FIVE_HOURLY`
+and `GXU_WEEKLY` pools), while [GeminiAppTaskSessionCounter](../Sources/OPLFleetAgentCore/GeminiAppTaskSessionCounter.swift)
+counts recently modified task workspaces under `~/.gemini/tasks` without reading
+workspace contents. Quota plugins are strictly fail-open: missing, stopped,
+expired, or malformed external sources return `nil` without raising errors and
+cause windowless subscription cards to omit themselves cleanly.
+
 Windows remains Codex-only. Scanners retain 65 minutes of
 accounting events.
 Rates divide completed usage by the entire selected `1m`, `5m`, `30m`, or `1h`

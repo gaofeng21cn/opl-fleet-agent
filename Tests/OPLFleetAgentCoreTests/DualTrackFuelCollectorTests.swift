@@ -40,7 +40,8 @@ final class DualTrackFuelCollectorTests: XCTestCase {
     let collector = DualTrackFuelCollector(
       homeDirectory: root,
       codexHome: codexHome,
-      claudeHome: claudeHome
+      claudeHome: claudeHome,
+      enableLiveAntigravityServerProbe: false
     )
 
     let statuses = collector.collect(
@@ -48,21 +49,23 @@ final class DualTrackFuelCollectorTests: XCTestCase {
       gatewayOriginHost: "gateway.medopl.com"
     )
 
-    let codex = try XCTUnwrap(statuses.first { $0.providerID == "codex" })
+    let codex = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.codex })
     XCTAssertEqual(codex.billingMode, .oplGatewayAPIKey)
     XCTAssertEqual(codex.gatewayGroupSlug, "codex")
     XCTAssertTrue(codex.backupSubscriptionAvailable)
     XCTAssertNil(codex.primaryWindow)
 
-    let claude = try XCTUnwrap(statuses.first { $0.providerID == "claude" })
+    let claude = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.claude })
     XCTAssertEqual(claude.billingMode, .oplGatewayAPIKey)
     XCTAssertEqual(claude.gatewayGroupSlug, "claude")
     XCTAssertTrue(claude.backupSubscriptionAvailable)
 
-    let agy = try XCTUnwrap(statuses.first { $0.providerID == "agy" })
+    let agy = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.antigravity })
+    XCTAssertEqual(agy.displayName, "Antigravity")
     XCTAssertEqual(agy.billingMode, .oplGatewayAPIKey)
     XCTAssertEqual(agy.gatewayGroupSlug, "gemini")
     XCTAssertTrue(agy.backupSubscriptionAvailable)
+    XCTAssertNil(statuses.first { $0.providerID == FuelProviderID.geminiApp })
   }
 
   func testOfficialSubscriptionParsesNativeCodexSessionRateLimitsAndCountdowns() throws {
@@ -73,9 +76,6 @@ final class DualTrackFuelCollectorTests: XCTestCase {
     let codexHome = root.appendingPathComponent(".codex", isDirectory: true)
     let sessionsDir = codexHome.appendingPathComponent("sessions/2026/12/05", isDirectory: true)
     try FileManager.default.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
-
-    try Data(#"{"tokens":{"access_token":"sub-jwt-placeholder"}}"#.utf8)
-      .write(to: codexHome.appendingPathComponent("auth.json"))
 
     let now = Date(timeIntervalSince1970: 1_765_000_000)
     let reset5h = Int(now.addingTimeInterval(2 * 3600 + 15 * 60).timeIntervalSince1970)
@@ -88,11 +88,16 @@ final class DualTrackFuelCollectorTests: XCTestCase {
     try Data(sessionLog.utf8).write(to: logFile)
     try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: logFile.path)
 
-    let collector = DualTrackFuelCollector(homeDirectory: root, codexHome: codexHome)
+    let collector = DualTrackFuelCollector(
+      homeDirectory: root,
+      codexHome: codexHome,
+      enableLiveAntigravityServerProbe: false
+    )
     let statuses = collector.collect(now: now)
 
-    let codex = try XCTUnwrap(statuses.first { $0.providerID == "codex" })
+    let codex = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.codex })
     XCTAssertEqual(codex.billingMode, .officialSubscription)
+    XCTAssertEqual(codex.sourcePluginID, "codex-session-jsonl")
     let primary = try XCTUnwrap(codex.primaryWindow)
     XCTAssertEqual(primary.label, "5h 会话窗口")
     XCTAssertEqual(primary.usedPercent, 34.0, accuracy: 0.01)
@@ -128,16 +133,249 @@ final class DualTrackFuelCollectorTests: XCTestCase {
     let collector = DualTrackFuelCollector(
       homeDirectory: root,
       codexHome: codexHome,
-      claudeHome: claudeHome
+      claudeHome: claudeHome,
+      enableLiveAntigravityServerProbe: false
     )
     let statuses = collector.collect()
 
-    let codex = try XCTUnwrap(statuses.first { $0.providerID == "codex" })
+    let codex = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.codex })
     XCTAssertEqual(codex.billingMode, .customAPIKey)
     XCTAssertEqual(codex.accountOrEndpointLabel, "API Key · openrouter.ai")
 
-    let claude = try XCTUnwrap(statuses.first { $0.providerID == "claude" })
+    let claude = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.claude })
     XCTAssertEqual(claude.billingMode, .customAPIKey)
     XCTAssertEqual(claude.accountOrEndpointLabel, "API Key · api.deepseek.com")
+  }
+
+  func testSeparatesCodexAntigravityAndGeminiAppQuotasAndRejectsLegacyGeminiCLI() throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("dual-track-three-pools-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let now = Date(timeIntervalSince1970: 1_765_000_000)
+    let iso = ISO8601DateFormatter()
+    let nowISO = iso.string(from: now.addingTimeInterval(-60))
+    let reset5hISO = iso.string(from: now.addingTimeInterval(3 * 3600))
+    let reset7dISO = iso.string(from: now.addingTimeInterval(5 * 86400))
+
+    // 1. Codex native JSONL session rate limits (used 20% / 10%)
+    let codexHome = root.appendingPathComponent(".codex", isDirectory: true)
+    let sessionsDir = codexHome.appendingPathComponent("sessions/2026/12/05", isDirectory: true)
+    try FileManager.default.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+    let reset5hEpoch = Int(now.addingTimeInterval(4 * 3600).timeIntervalSince1970)
+    let reset7dEpoch = Int(now.addingTimeInterval(6 * 86400).timeIntervalSince1970)
+    let codexLog = """
+      {"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":20.0,"window_minutes":300,"resets_at":\(reset5hEpoch)},"secondary":{"used_percent":10.0,"window_minutes":10080,"resets_at":\(reset7dEpoch)}}}}
+      """
+    let logURL = sessionsDir.appendingPathComponent("rollout-1.jsonl")
+    try Data(codexLog.utf8).write(to: logURL)
+    try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: logURL.path)
+
+    // 2. Antigravity local language_server RetrieveUserQuotaSummary response (remaining 72% 5h / 85% weekly -> used 28% / 15%)
+    let agyServerJSON = """
+      {
+        "response": {
+          "groups": [
+            {
+              "displayName": "Gemini Models",
+              "buckets": [
+                { "bucketId": "gemini-5h", "displayName": "Five Hour Limit", "window": "5h", "remainingFraction": 0.72, "resetTime": "\(reset5hISO)" },
+                { "bucketId": "gemini-weekly", "displayName": "Weekly Limit", "window": "weekly", "remainingFraction": 0.85, "resetTime": "\(reset7dISO)" }
+              ]
+            }
+          ]
+        }
+      }
+      """
+    let agySnap = try XCTUnwrap(
+      AntigravityLocalServerQuotaPlugin.parseQuotaResponseData(
+        Data(agyServerJSON.utf8),
+        now: now
+      )
+    )
+
+    // 3. CodexBar widget-snapshot.json providing Gemini App (`source: "web"`) AND Antigravity backup (verify Antigravity does NOT overwrite Gemini App)
+    let codexBarURL = root.appendingPathComponent("widget-snapshot.json")
+    let widgetJSON = """
+      {
+        "generatedAt": "\(nowISO)",
+        "enabledProviders": ["gemini", "antigravity"],
+        "entries": [
+          {
+            "provider": "gemini",
+            "source": "web",
+            "primary": { "usedPercent": 12.0, "resetsAt": "\(reset5hISO)" },
+            "secondary": { "usedPercent": 39.0, "resetsAt": "\(reset7dISO)" }
+          },
+          {
+            "provider": "antigravity",
+            "primary": { "usedPercent": 55.0, "resetsAt": "\(reset5hISO)" },
+            "secondary": { "usedPercent": 60.0, "resetsAt": "\(reset7dISO)" }
+          }
+        ]
+      }
+      """
+    try Data(widgetJSON.utf8).write(to: codexBarURL)
+
+    let collector = DualTrackFuelCollector(
+      homeDirectory: root,
+      codexHome: codexHome,
+      codexBarCacheURL: codexBarURL,
+      plugins: [
+        AntigravityLocalServerQuotaPlugin(enableLiveProcessProbe: false) { _ in agySnap },
+        CodexBarQuotaPlugin(homeDirectory: root, explicitCacheURL: codexBarURL),
+        CodexSessionQuotaPlugin(codexHome: codexHome),
+      ]
+    )
+
+    let statuses = collector.collect(now: now)
+    XCTAssertEqual(statuses.map(\.providerID), ["codex", "antigravity", "gemini_app"])
+
+    let codex = try XCTUnwrap(statuses.first { $0.providerID == "codex" })
+    XCTAssertEqual(try XCTUnwrap(codex.primaryWindow?.remainingPercent), 80.0, accuracy: 0.01)
+
+    let antigravity = try XCTUnwrap(statuses.first { $0.providerID == "antigravity" })
+    XCTAssertEqual(antigravity.displayName, "Antigravity")
+    XCTAssertEqual(antigravity.sourcePluginID, "antigravity-local-server")
+    XCTAssertEqual(try XCTUnwrap(antigravity.primaryWindow?.remainingPercent), 72.0, accuracy: 0.01)
+    XCTAssertEqual(
+      try XCTUnwrap(antigravity.secondaryWindow?.remainingPercent), 85.0, accuracy: 0.01)
+
+    let geminiApp = try XCTUnwrap(statuses.first { $0.providerID == "gemini_app" })
+    XCTAssertEqual(geminiApp.displayName, "Gemini App")
+    XCTAssertEqual(geminiApp.sourcePluginID, "codexbar")
+    XCTAssertEqual(try XCTUnwrap(geminiApp.primaryWindow?.remainingPercent), 88.0, accuracy: 0.01)
+    XCTAssertEqual(
+      try XCTUnwrap(geminiApp.secondaryWindow?.remainingPercent), 61.0, accuracy: 0.01)
+
+    // Verify legacy `gemini` CLI source (`source: "cli"`) is strictly rejected rather than masquerading as Gemini App.
+    let cliOnlyJSON = """
+      {
+        "generatedAt": "\(nowISO)",
+        "entries": [
+          {
+            "provider": "gemini",
+            "source": "cli",
+            "primary": { "usedPercent": 50.0, "resetsAt": "\(reset5hISO)" }
+          }
+        ]
+      }
+      """
+    let cliParsed = CodexBarQuotaPlugin.parseSnapshotData(Data(cliOnlyJSON.utf8), now: now)
+    XCTAssertNil(cliParsed[FuelProviderID.geminiApp])
+  }
+
+  func testFailOpenHidesUnavailableOrStalePluginQuotasWithoutErrors() throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("dual-track-fail-open-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let now = Date(timeIntervalSince1970: 1_765_000_000)
+    let iso = ISO8601DateFormatter()
+
+    // Simulate CodexBar stopped 3 hours ago (snapshot older than 45m TTL) + Antigravity local dirs present but app closed.
+    let agyDir = root.appendingPathComponent(".gemini/antigravity", isDirectory: true)
+    try FileManager.default.createDirectory(at: agyDir, withIntermediateDirectories: true)
+
+    let staleURL = root.appendingPathComponent("stale-widget-snapshot.json")
+    let staleISO = iso.string(from: now.addingTimeInterval(-3 * 3600))
+    let resetISO = iso.string(from: now.addingTimeInterval(2 * 3600))
+    let staleJSON = """
+      {
+        "generatedAt": "\(staleISO)",
+        "entries": [
+          { "provider": "gemini", "source": "web", "primary": { "usedPercent": 15.0, "resetsAt": "\(resetISO)" } },
+          { "provider": "antigravity", "primary": { "usedPercent": 25.0, "resetsAt": "\(resetISO)" } }
+        ]
+      }
+      """
+    try Data(staleJSON.utf8).write(to: staleURL)
+
+    let collector = DualTrackFuelCollector(
+      homeDirectory: root,
+      codexBarCacheURL: staleURL,
+      enableLiveAntigravityServerProbe: false,
+      snapshotTTL: 45 * 60
+    )
+
+    // Both stale CodexBar entries and closed Antigravity server fail open cleanly -> empty list, zero crash/error.
+    let statuses = collector.collect(now: now)
+    XCTAssertTrue(statuses.isEmpty)
+
+    // Corrupted JSON file also fails open silently.
+    try Data("{broken-json".utf8).write(to: staleURL)
+    XCTAssertTrue(collector.collect(now: now).isEmpty)
+  }
+
+  func testSidecarPluginParsesGeminiAppGXUPoolsAndTaskCounterFailsOpen() throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("dual-track-gxu-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let now = Date(timeIntervalSince1970: 1_765_000_000)
+    let iso = ISO8601DateFormatter()
+    let nowISO = iso.string(from: now.addingTimeInterval(-30))
+    let r5h = iso.string(from: now.addingTimeInterval(90 * 60))
+    let r7d = iso.string(from: now.addingTimeInterval(2 * 86400))
+
+    let sidecarDir = root.appendingPathComponent("fuel-plugins", isDirectory: true)
+    try FileManager.default.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+    let gxuPayload = """
+      {
+        "updatedAt": "\(nowISO)",
+        "data": {
+          "viewer": {
+            "rpcs": {
+              "getUsageInfo": {
+                "pools": [
+                  { "budgetPoolType": "GXU_FIVE_HOURLY", "percentageUsed": 0.25, "gxu": { "windowRefreshesAt": "\(r5h)" } },
+                  { "budgetPoolType": "GXU_WEEKLY", "percentageUsed": 0.40, "gxu": { "windowRefreshesAt": "\(r7d)" } }
+                ]
+              }
+            }
+          }
+        }
+      }
+      """
+    try Data(gxuPayload.utf8).write(to: sidecarDir.appendingPathComponent("gemini_app.json"))
+
+    let collector = DualTrackFuelCollector(
+      homeDirectory: root,
+      sidecarDirectoryURL: sidecarDir,
+      enableLiveAntigravityServerProbe: false
+    )
+    let statuses = collector.collect(now: now)
+    let gemini = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.geminiApp })
+    XCTAssertEqual(gemini.sourcePluginID, "opl-fuel-sidecar")
+    XCTAssertEqual(try XCTUnwrap(gemini.primaryWindow?.remainingPercent), 75.0, accuracy: 0.01)
+    XCTAssertEqual(gemini.primaryWindow?.resetHint, "1h 30m 后重置")
+    XCTAssertEqual(try XCTUnwrap(gemini.secondaryWindow?.remainingPercent), 60.0, accuracy: 0.01)
+
+    // Verify GeminiAppTaskSessionCounter counts only active (< 2m) task workspaces and fails open on missing root.
+    let missingCounter = GeminiAppTaskSessionCounter(
+      tasksRootURL: root.appendingPathComponent("missing-tasks", isDirectory: true)
+    )
+    XCTAssertEqual(missingCounter.activeSessionCount(now: now), 0)
+
+    let tasksRoot = root.appendingPathComponent(".gemini/tasks", isDirectory: true)
+    let activeWS = tasksRoot.appendingPathComponent("c_active1/workspace", isDirectory: true)
+    let idleWS = tasksRoot.appendingPathComponent("c_idle2/workspace", isDirectory: true)
+    try FileManager.default.createDirectory(at: activeWS, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: idleWS, withIntermediateDirectories: true)
+    try FileManager.default.setAttributes(
+      [.modificationDate: now.addingTimeInterval(-30)],
+      ofItemAtPath: activeWS.path
+    )
+    try FileManager.default.setAttributes(
+      [.modificationDate: now.addingTimeInterval(-600)],
+      ofItemAtPath: idleWS.deletingLastPathComponent().path
+    )
+    try FileManager.default.setAttributes(
+      [.modificationDate: now.addingTimeInterval(-600)],
+      ofItemAtPath: idleWS.path
+    )
+
+    let counter = GeminiAppTaskSessionCounter(tasksRootURL: tasksRoot)
+    XCTAssertEqual(counter.activeSessionCount(now: now), 1)
   }
 }

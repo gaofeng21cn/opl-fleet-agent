@@ -66,6 +66,7 @@ OPL Fleet Agent 是一个本机优先的桌面小工具。它增量读取本机 
 
 - 最近 `1 分钟 / 5 分钟 / 30 分钟 / 1 小时` 的 Token 每秒吞吐
 - macOS 菜单栏展示合并总速度，面板内提供 `Codex / Antigravity` 分源速度与独立开关
+- macOS 插件化 Fail-Open 双轨燃料与订阅窗口面板：严格区分 `Codex`、`Antigravity` 与 `Gemini App` 三套独立额度池（并统计 `Gemini App` 本机活跃任务数；当 `CodexBar` 或本地探针未启动时自动静默收起对应项，零报错打扰）
 - 输入、缓存输入、输出和推理 Token 分项
 - 每分钟请求数、活跃会话数和缓存占比
 - 可配置刷新频率（macOS 为 `5 秒 / 15 秒 / 30 秒 / 1 分钟`）
