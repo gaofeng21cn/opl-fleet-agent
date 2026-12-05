@@ -107,12 +107,12 @@ final class MonitorStore: ObservableObject {
     self.ambientKeychain = resolvedKeychain
     self.gatewayStatusClient = gatewayStatusClient
 
-    let savedCoop =
-      userDefaults.object(forKey: FleetBridgeElection.cooperationDefaultsKey) as? Bool ?? true
-    self.bridgeCooperationEnabled = savedCoop
+    let sharedPrefs = fleetBridgeBus.readPreferences()
+    self.bridgeCooperationEnabled = sharedPrefs.cooperationEnabled
     self.bridgeState = FleetBridgeElection.evaluate(
       selfSlot: .agent,
-      cooperationEnabled: savedCoop,
+      cooperationEnabled: sharedPrefs.cooperationEnabled,
+      stripMode: sharedPrefs.stripMode,
       slots: [:]
     )
     self.fleetNotificationsEnabled = FleetBridgeNotificationRouter.shared.notificationsEnabled
@@ -252,13 +252,34 @@ final class MonitorStore: ObservableObject {
 
   func setBridgeCooperationEnabled(_ enabled: Bool) {
     bridgeCooperationEnabled = enabled
-    userDefaults.set(enabled, forKey: FleetBridgeElection.cooperationDefaultsKey)
+    var prefs = fleetBridgeBus.readPreferences()
+    prefs.cooperationEnabled = enabled
+    try? fleetBridgeBus.writePreferences(prefs)
     syncFleetBridgeHeartbeat()
+  }
+
+  func setBridgeStripMode(_ mode: FleetBridgeStripMode) {
+    var prefs = fleetBridgeBus.readPreferences()
+    prefs.stripMode = mode
+    try? fleetBridgeBus.writePreferences(prefs)
+    syncFleetBridgeHeartbeat()
+  }
+
+  func requestLeaderOpenPopover(tab: FleetBridgeTab) {
+    let target = bridgeState.leaderSlot
+    guard target != .agent else { return }
+    try? fleetBridgeBus.enqueueAction(
+      FleetBridgeActionCommand(
+        targetSlot: target,
+        action: "open_bridge_popover",
+        arguments: ["tab": tab.rawValue]
+      )
+    )
   }
 
   func revealStandaloneMenuBarIcon() {
     if !shouldInsertMenuBarItem {
-      setBridgeCooperationEnabled(false)
+      requestLeaderOpenPopover(tab: .fuel)
     }
   }
 
@@ -440,11 +461,9 @@ final class MonitorStore: ObservableObject {
 
   private func syncFleetBridgeHeartbeat(now: Date = Date()) {
     guard enableFleetBridgeIntegration else { return }
-    if let savedCoop = userDefaults.object(forKey: FleetBridgeElection.cooperationDefaultsKey)
-      as? Bool,
-      savedCoop != bridgeCooperationEnabled
-    {
-      bridgeCooperationEnabled = savedCoop
+    let prefs = fleetBridgeBus.readPreferences()
+    if prefs.cooperationEnabled != bridgeCooperationEnabled {
+      bridgeCooperationEnabled = prefs.cooperationEnabled
     }
     let actions = fleetBridgeBus.drainActions(for: .agent)
     for cmd in actions {
@@ -477,6 +496,7 @@ final class MonitorStore: ObservableObject {
     bridgeState = FleetBridgeElection.evaluate(
       selfSlot: .agent,
       cooperationEnabled: bridgeCooperationEnabled,
+      stripMode: prefs.stripMode,
       slots: slots
     )
   }
@@ -633,9 +653,12 @@ final class MonitorStore: ObservableObject {
       lastBridgePublishAt = now
       let activeSlots = fleetBridgeBus.readActiveSlots(now: now)
       gatewaySnapshot = activeSlots[.gateway]?.gateway ?? gw
+      let prefs = fleetBridgeBus.readPreferences()
+      bridgeCooperationEnabled = prefs.cooperationEnabled
       bridgeState = FleetBridgeElection.evaluate(
         selfSlot: .agent,
-        cooperationEnabled: bridgeCooperationEnabled,
+        cooperationEnabled: prefs.cooperationEnabled,
+        stripMode: prefs.stripMode,
         slots: activeSlots
       )
     }

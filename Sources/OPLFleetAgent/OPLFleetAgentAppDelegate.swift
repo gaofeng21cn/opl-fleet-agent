@@ -62,8 +62,9 @@ final class OPLFleetAgentAppDelegate: NSObject, NSApplicationDelegate {
 
     popover.behavior = .transient
     popover.animates = true
-    popover.contentViewController = NSHostingController(
-      rootView: AgentPopoverContainerView(store: store, updater: updater)
+    popover.contentViewController = OPLPopoverSizingHostingController(
+      rootView: AgentPopoverContainerView(store: store, updater: updater),
+      popover: popover
     )
 
     Publishers.CombineLatest3(
@@ -131,8 +132,15 @@ final class OPLFleetAgentAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-    store?.revealStandaloneMenuBarIcon()
+    if let store, !store.shouldInsertMenuBarItem {
+      store.requestLeaderOpenPopover(tab: .fuel)
+      return true
+    }
     syncStatusItemAppearance()
+    if let button = statusItem?.button, !popover.isShown {
+      popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+      NSApp.activate(ignoringOtherApps: true)
+    }
     return true
   }
 

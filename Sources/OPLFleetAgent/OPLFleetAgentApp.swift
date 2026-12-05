@@ -18,6 +18,7 @@ struct AgentPopoverContainerView: View {
         notificationsEnabled: store.fleetNotificationsEnabled,
         onSendAction: { cmd in store.sendBridgeAction(cmd) },
         onToggleCooperation: { enabled in store.setBridgeCooperationEnabled(enabled) },
+        onSelectStripMode: { mode in store.setBridgeStripMode(mode) },
         onToggleNotifications: { enabled in store.setFleetNotificationsEnabled(enabled) },
         onRefresh: { Task { await store.refresh() } },
         onQuit: { store.quit() }
