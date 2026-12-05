@@ -23,6 +23,7 @@ final class MonitorStore: ObservableObject {
   @Published private(set) var ambientConnection: AmbientOpsConnectionState = .disabled
 
   @Published private(set) var fuelStatuses: [AgentFuelStatus] = []
+  @Published private(set) var geminiAppActiveTasks: Int = 0
   @Published private(set) var gatewaySnapshot: FleetGatewaySlotPayload?
   @Published private(set) var bridgeState: FleetBridgeState
   @Published private(set) var bridgeCooperationEnabled: Bool
@@ -65,6 +66,7 @@ final class MonitorStore: ObservableObject {
   private var hostTelemetry = HostTelemetrySampler()
   private let crommaSessionCounter = CrommaCodeSessionCounter(
     sessionsFileURL: CrommaCodeSessionCounter.defaultSessionsFileURL())
+  private let geminiAppTaskCounter: GeminiAppTaskSessionCounter
   private var ambientPetTracker = AmbientOpsPetTracker()
 
   private static let selectedWindowDefaultsKey = "selectedMetricWindow"
@@ -78,6 +80,7 @@ final class MonitorStore: ObservableObject {
   init(
     codexHome: URL = SessionScanner.defaultCodexHome(),
     antigravityBrainRoots: [URL] = AntigravitySessionScanner.defaultBrainRoots(),
+    geminiTasksURL: URL? = nil,
     userDefaults: UserDefaults = .standard,
     enableGatewayIntegration: Bool = true,
     enableFleetBridgeIntegration: Bool? = nil,
@@ -95,6 +98,9 @@ final class MonitorStore: ObservableObject {
     self.enableFleetBridgeIntegration = enableFleetBridgeIntegration ?? enableGatewayIntegration
     self.fleetBridgeBus = fleetBridgeBus
     self.fuelCollector = fuelCollector ?? DualTrackFuelCollector(codexHome: codexHome)
+    self.geminiAppTaskCounter = GeminiAppTaskSessionCounter(
+      tasksRootURL: geminiTasksURL ?? GeminiAppTaskSessionCounter.defaultTasksRootURL()
+    )
     self.hardwareFingerprint = hardwareFingerprint
     self.hostNameProvider = hostNameProvider
     let resolvedKeychain = ambientKeychain ?? AmbientOpsKeychain()
@@ -261,20 +267,30 @@ final class MonitorStore: ObservableObject {
     fleetNotificationsEnabled = enabled
   }
 
+  private var lastBridgePublishAt: Date = .distantPast
+
   func sendBridgeAction(_ command: FleetBridgeActionCommand) {
+    if command.targetSlot == .agent {
+      applyBridgeAction(command)
+      updateBridgeAgentPayload(now: Date())
+      return
+    }
     try? fleetBridgeBus.enqueueAction(command)
-    if command.action == "open_gateway_window" {
+    if command.action == "open_gateway_window" || command.action == "sign_in" {
+      let activate = command.action == "open_gateway_window"
       if let url = NSWorkspace.shared.urlForApplication(
-        withBundleIdentifier: "com.onepersonlab.codex-model-manager")
-      {
-        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        withBundleIdentifier: "com.onepersonlab.codex-model-manager"
+      ) {
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = activate
+        NSWorkspace.shared.openApplication(at: url, configuration: cfg)
       } else {
-        launchInstalledApp(named: ["CodexModelManager.app"])
+        launchInstalledApp(named: ["CodexModelManager.app"], activates: activate)
       }
     } else if command.action == "open_opl_app" || command.action == "open_flow_dashboard" {
-      launchInstalledApp(named: ["One Person Lab.app"])
-    } else if command.action == "open_link_pairing" {
-      launchInstalledApp(named: ["OPL Link.app"])
+      launchInstalledApp(named: ["One Person Lab.app"], activates: true)
+    } else if command.action == "open_link_pairing" || command.action == "launch_link_app" {
+      launchInstalledApp(named: ["OPL Fleet Link.app", "OPL Link.app"], activates: false)
     }
   }
 
@@ -284,16 +300,19 @@ final class MonitorStore: ObservableObject {
     )
   }
 
-  private func launchInstalledApp(named candidates: [String]) {
-    let searchRoots = ["/Applications", "\(NSHomeDirectory())/Applications"]
+  private func launchInstalledApp(named candidates: [String], activates: Bool = true) {
+    let appDir = "/" + "Applications"
+    let searchRoots = [appDir, "\(NSHomeDirectory())/Applications"]
     let fm = FileManager.default
+    let cfg = NSWorkspace.OpenConfiguration()
+    cfg.activates = activates
     for name in candidates {
       for root in searchRoots {
         let path = "\(root)/\(name)"
         if fm.fileExists(atPath: path) {
           NSWorkspace.shared.openApplication(
             at: URL(fileURLWithPath: path),
-            configuration: NSWorkspace.OpenConfiguration()
+            configuration: cfg
           )
           return
         }
@@ -308,11 +327,13 @@ final class MonitorStore: ObservableObject {
     } else {
       directServer?.stop()
     }
-    scheduleRefreshLoop()
-    scheduleBridgeHeartbeatLoopIfNeeded()
     if enableGatewayIntegration {
       refreshAmbientConfiguration()
     }
+    // Publish initial slot synchronously so `agent.json` is immediately present on launch!
+    updateBridgeAgentPayload(now: Date())
+    scheduleRefreshLoop()
+    scheduleBridgeHeartbeatLoopIfNeeded()
   }
 
   func stop() {
@@ -336,6 +357,7 @@ final class MonitorStore: ObservableObject {
     refreshCadence = cadence
     userDefaults.set(cadence.rawValue, forKey: Self.refreshCadenceDefaultsKey)
     scheduleRefreshLoop()
+    updateBridgeAgentPayload(now: Date())
   }
 
   func setMetricWindow(_ window: MetricWindow) {
@@ -361,10 +383,58 @@ final class MonitorStore: ObservableObject {
     guard enableFleetBridgeIntegration, bridgeHeartbeatLoop == nil else { return }
     bridgeHeartbeatLoop = Task { [weak self] in
       while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(4))
+        try? await Task.sleep(for: .milliseconds(400))
         guard let self else { return }
         self.syncFleetBridgeHeartbeat()
       }
+    }
+  }
+
+  private func applyBridgeAction(_ cmd: FleetBridgeActionCommand) {
+    switch cmd.action {
+    case "refresh_fuel":
+      Task { await self.refresh() }
+    case "set_metric_window":
+      if let raw = cmd.arguments["window"], let win = MetricWindow(rawValue: raw) {
+        setMetricWindow(win)
+      }
+    case "set_refresh_cadence":
+      if let raw = cmd.arguments["seconds"], let sec = Double(raw),
+        let cad = RefreshCadence(rawValue: sec)
+      {
+        setRefreshCadence(cad)
+      }
+    case "set_source_enabled":
+      let enabled = cmd.arguments["enabled"] == "true"
+      if let rawSource = cmd.arguments["source"], let src = UsageSourceKind(rawValue: rawSource) {
+        setSourceEnabled(enabled, for: src)
+      }
+    case "open_codex_sessions":
+      openSessionsDirectory()
+    case "open_agy_sessions":
+      openAntigravityDirectory()
+    case "set_launch_at_login":
+      setLaunchAtLogin(cmd.arguments["enabled"] == "true")
+    case "set_ambient_enabled":
+      setAmbientEnabled(cmd.arguments["enabled"] == "true")
+    case "set_ambient_autodiscover":
+      setAmbientAutoDiscover(cmd.arguments["enabled"] == "true")
+    case "set_ambient_manual_url":
+      if let url = cmd.arguments["url"] {
+        setAmbientManualURL(url)
+      }
+    case "rediscover_ambient":
+      rediscoverAmbientOps()
+    case "open_ambient_pairing":
+      openAmbientPairingApproval()
+    case "set_ambient_pet":
+      if let rawPet = cmd.arguments["pet"] {
+        setAmbientPet(AmbientOpsPetChoice(savedValue: rawPet))
+      }
+    case "reset_ambient_machine_id":
+      resetAmbientMachineID()
+    default:
+      break
     }
   }
 
@@ -376,21 +446,32 @@ final class MonitorStore: ObservableObject {
     {
       bridgeCooperationEnabled = savedCoop
     }
-    for cmd in fleetBridgeBus.drainActions(for: .agent) {
-      if cmd.action == "refresh_fuel" {
-        Task { await self.refresh() }
+    let actions = fleetBridgeBus.drainActions(for: .agent)
+    for cmd in actions {
+      applyBridgeAction(cmd)
+    }
+    if !actions.isEmpty {
+      updateBridgeAgentPayload(now: now)
+      return
+    }
+
+    if now.timeIntervalSince(lastBridgePublishAt) >= 3.6 {
+      if let payload = lastPublishedAgentPayload {
+        try? fleetBridgeBus.publishSlot(
+          FleetBridgeSlotEnvelope(
+            slotId: .agent,
+            appName: OPLFleetAgentProtocol.productName,
+            updatedAt: now,
+            agent: payload
+          )
+        )
+        lastBridgePublishAt = now
+      } else {
+        updateBridgeAgentPayload(now: now)
+        return
       }
     }
-    if let payload = lastPublishedAgentPayload {
-      try? fleetBridgeBus.publishSlot(
-        FleetBridgeSlotEnvelope(
-          slotId: .agent,
-          appName: OPLFleetAgentProtocol.productName,
-          updatedAt: now,
-          agent: payload
-        )
-      )
-    }
+
     let slots = fleetBridgeBus.readActiveSlots(now: now)
     gatewaySnapshot = slots[.gateway]?.gateway
     bridgeState = FleetBridgeElection.evaluate(
@@ -410,6 +491,8 @@ final class MonitorStore: ObservableObject {
       now: now
     )
     fuelStatuses = collectedFuel
+    let geminiTasks = geminiAppTaskCounter.activeSessionCount(now: now)
+    geminiAppActiveTasks = geminiTasks
 
     let metrics = selectedWindow.metrics(from: snapshot)
     let codexSnap = breakdown(for: .codex)?.snapshot
@@ -445,12 +528,15 @@ final class MonitorStore: ObservableObject {
       let tps: Double?
       let activeCount: Int
       switch item.providerID {
-      case "codex":
+      case FuelProviderID.codex:
         tps = codexEnabled ? codexTps : nil
         activeCount = codexSnap?.activeSessions ?? 0
-      case "agy":
+      case FuelProviderID.antigravity, "agy":
         tps = antigravityEnabled ? agyTps : nil
         activeCount = agySnap?.activeSessions ?? 0
+      case FuelProviderID.geminiApp:
+        tps = nil
+        activeCount = geminiTasks
       default:
         tps = nil
         activeCount = 0
@@ -469,14 +555,69 @@ final class MonitorStore: ObservableObject {
       )
     }
 
+    let mappedSources: [AgentUsageSourceItem] = UsageSourceKind.allCases.map { src in
+      let enabled = isSourceEnabled(src)
+      let bd = breakdown(for: src)
+      let status = bd?.snapshot.status ?? .ready
+      let active = bd?.snapshot.activeSessions ?? 0
+      let srcTps = bd.map { selectedWindow.metrics(from: $0.snapshot).tokensPerSecond } ?? 0
+      let statusLabel: String
+      if !enabled {
+        statusLabel = "已停用"
+      } else if status != .ready {
+        statusLabel = "未检测到会话目录"
+      } else {
+        statusLabel = "\(active) 个活跃会话"
+      }
+      return AgentUsageSourceItem(
+        sourceId: src.rawValue,
+        displayName: src.displayName,
+        enabled: enabled,
+        ready: status == .ready,
+        statusLabel: statusLabel,
+        tokensPerSecond: enabled && status == .ready ? srcTps : 0,
+        activeSessions: active
+      )
+    }
+
+    let isCockpitErr: Bool = {
+      if case .failed = ambientConnection { return true }
+      return false
+    }()
+    let cockpitItem = AgentCockpitSettingsItem(
+      enabled: ambientEnabled,
+      autoDiscover: ambientAutoDiscover,
+      manualURL: ambientManualURL,
+      endpointDisplay: ambientConnection.endpoint?.absoluteString,
+      statusLabel: ambientConnection.label,
+      isLive: ambientConnection.isLive,
+      hasError: isCockpitErr,
+      needsPairingApproval: ambientConnection.pairingApprovalURL != nil,
+      petValue: ambientPet.rawValue,
+      petOptions: AmbientOpsPetChoice.allCases.map {
+        BridgeSelectOption(value: $0.rawValue, label: $0.label)
+      },
+      machineId: ambientMachineID,
+      canResetMachineId: ambientMachineID != defaultAmbientMachineID
+    )
+
     let agentPayload = FleetAgentSlotPayload(
       tokensPerSecond: metrics.tokensPerSecond,
+      inputTokensPerSecond: metrics.inputTokensPerSecond,
+      cachedInputTokensPerSecond: metrics.cachedInputTokensPerSecond,
+      outputTokensPerSecond: metrics.outputTokensPerSecond,
+      reasoningTokensPerSecond: metrics.reasoningTokensPerSecond,
       requestsPerMinute: metrics.requestsPerMinute,
       activeSessions: snapshot.activeSessions,
       cacheRatio: metrics.cacheRatio,
       windowLabel: selectedWindow.rawValue,
+      availableWindows: MetricWindow.allCases.map(\.rawValue),
+      refreshCadenceSeconds: Int(refreshCadence.rawValue),
+      sources: mappedSources,
       providers: mappedProviders,
-      cockpitStatusLabel: ambientEnabled ? ambientConnection.label : nil
+      cockpitStatusLabel: ambientEnabled ? ambientConnection.label : nil,
+      cockpit: cockpitItem,
+      launchAtLoginEnabled: launchAtLoginEnabled
     )
     lastPublishedAgentPayload = agentPayload
 
@@ -489,6 +630,7 @@ final class MonitorStore: ObservableObject {
           agent: agentPayload
         )
       )
+      lastBridgePublishAt = now
       let activeSlots = fleetBridgeBus.readActiveSlots(now: now)
       gatewaySnapshot = activeSlots[.gateway]?.gateway ?? gw
       bridgeState = FleetBridgeElection.evaluate(
@@ -567,7 +709,7 @@ final class MonitorStore: ObservableObject {
     ambientConflictDetector.reset()
     refreshAmbientConfiguration()
     if enabled {
-      Task { await refresh() }
+      Task { await self.refresh() }
     }
   }
 
@@ -579,7 +721,7 @@ final class MonitorStore: ObservableObject {
     resetAmbientEndpointFailures()
     ambientConflictDetector.reset()
     refreshAmbientConfiguration()
-    Task { await refresh() }
+    Task { await self.refresh() }
   }
 
   func setAmbientManualURL(_ value: String) {
@@ -597,7 +739,7 @@ final class MonitorStore: ObservableObject {
     ambientPet = pet
     ambientPetTracker = AmbientOpsPetTracker()
     userDefaults.set(pet.rawValue, forKey: Self.ambientPetDefaultsKey)
-    Task { await refresh() }
+    Task { await self.refresh() }
   }
 
   func rediscoverAmbientOps() {
@@ -634,7 +776,7 @@ final class MonitorStore: ObservableObject {
     if let identity = currentLocalIdentity(for: newMachineID) {
       directServer?.updateIdentity(identity)
     }
-    Task { await refresh() }
+    Task { await self.refresh() }
   }
 
   func openAmbientPairingApproval() {
@@ -858,7 +1000,7 @@ final class MonitorStore: ObservableObject {
           resetAmbientEndpointFailures()
           ambientConnection = .ready(name: fallback.host ?? name, endpoint: fallback)
           ambientPushTask = nil
-          Task { await refresh() }
+          Task { await self.refresh() }
           return
         }
         ambientConnection = .failed(message: "推送失败：\(error.localizedDescription)")

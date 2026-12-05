@@ -7,9 +7,13 @@ import SwiftUI
 struct MonitorPanel: View {
   @EnvironmentObject private var store: MonitorStore
   @EnvironmentObject private var updater: AppUpdater
-  @State private var fuelExpanded = true
-  @State private var sourcesExpanded = false
-  @State private var settingsExpanded = false
+  @MainActor
+  private final class PanelUIState: ObservableObject {
+    @Published var fuelExpanded = true
+    @Published var sourcesExpanded = false
+    @Published var settingsExpanded = false
+  }
+  @StateObject private var ui = PanelUIState()
 
   private var metrics: WindowMetrics {
     store.selectedWindow.metrics(from: store.snapshot)
@@ -148,7 +152,7 @@ struct MonitorPanel: View {
       title: "燃料与配额",
       systemImage: "gauge.with.dots.needle.67percent",
       summary: fuelSummaryText,
-      isExpanded: $fuelExpanded
+      isExpanded: $ui.fuelExpanded
     ) {
       VStack(alignment: .leading, spacing: 8) {
         if let gw = store.gatewaySnapshot, gw.signedIn {
@@ -200,7 +204,11 @@ struct MonitorPanel: View {
           .padding(.vertical, 1)
           .background(.quaternary, in: Capsule())
         Spacer()
-        if item.backupSubscriptionAvailable {
+        if item.providerID == FuelProviderID.geminiApp, store.geminiAppActiveTasks > 0 {
+          Text("\(store.geminiAppActiveTasks) 活跃任务")
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(.secondary)
+        } else if item.backupSubscriptionAvailable {
           Text("含订阅备份")
             .font(.caption2)
             .foregroundStyle(.tertiary)
@@ -299,7 +307,7 @@ struct MonitorPanel: View {
       title: "数据源",
       systemImage: "square.stack.3d.up",
       summary: sourcesSummaryText,
-      isExpanded: $sourcesExpanded
+      isExpanded: $ui.sourcesExpanded
     ) {
       VStack(alignment: .leading, spacing: 10) {
         ForEach(UsageSourceKind.allCases) { source in
@@ -408,7 +416,7 @@ struct MonitorPanel: View {
       systemImage: "display.2",
       summary: store.ambientConnection.label,
       statusColor: ambientStatusColor,
-      isExpanded: $settingsExpanded
+      isExpanded: $ui.settingsExpanded
     ) {
       ambientSettings
     }
