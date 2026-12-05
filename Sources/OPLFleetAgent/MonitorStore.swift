@@ -50,6 +50,7 @@ final class MonitorStore: ObservableObject {
   private var runtimeIdentityMigrationCount = 0
   private var pendingRefresh = false
   private var refreshLoop: Task<Void, Never>?
+  private var bridgeWatcher: FleetBridgeDirectoryWatcher?
   private var bridgeHeartbeatLoop: Task<Void, Never>?
   private var ambientPushTask: Task<Void, Never>?
   private var ambientRetryTask: Task<Void, Never>?
@@ -360,6 +361,8 @@ final class MonitorStore: ObservableObject {
   func stop() {
     refreshLoop?.cancel()
     refreshLoop = nil
+    bridgeWatcher?.stop()
+    bridgeWatcher = nil
     bridgeHeartbeatLoop?.cancel()
     bridgeHeartbeatLoop = nil
     ambientPushTask?.cancel()
@@ -402,10 +405,13 @@ final class MonitorStore: ObservableObject {
 
   private func scheduleBridgeHeartbeatLoopIfNeeded() {
     guard enableFleetBridgeIntegration, bridgeHeartbeatLoop == nil else { return }
+    bridgeWatcher = FleetBridgeDirectoryWatcher(bus: fleetBridgeBus) { [weak self] in
+      self?.syncFleetBridgeHeartbeat(publishHeartbeat: false)
+    }
     bridgeHeartbeatLoop = Task { [weak self] in
       while !Task.isCancelled {
-        try? await Task.sleep(for: .milliseconds(400))
-        guard let self else { return }
+        try? await Task.sleep(for: .seconds(3))
+        guard !Task.isCancelled, let self else { return }
         self.syncFleetBridgeHeartbeat()
       }
     }
@@ -459,7 +465,7 @@ final class MonitorStore: ObservableObject {
     }
   }
 
-  private func syncFleetBridgeHeartbeat(now: Date = Date()) {
+  private func syncFleetBridgeHeartbeat(now: Date = Date(), publishHeartbeat: Bool = true) {
     guard enableFleetBridgeIntegration else { return }
     let prefs = fleetBridgeBus.readPreferences()
     if prefs.cooperationEnabled != bridgeCooperationEnabled {
@@ -474,7 +480,7 @@ final class MonitorStore: ObservableObject {
       return
     }
 
-    if now.timeIntervalSince(lastBridgePublishAt) >= 3.6 {
+    if publishHeartbeat && now.timeIntervalSince(lastBridgePublishAt) >= 3 {
       if let payload = lastPublishedAgentPayload {
         try? fleetBridgeBus.publishSlot(
           FleetBridgeSlotEnvelope(
@@ -501,18 +507,25 @@ final class MonitorStore: ObservableObject {
     )
   }
 
-  private func updateBridgeAgentPayload(now: Date) {
+  private func updateBridgeAgentPayload(
+    now: Date,
+    precollectedFuel: ([AgentFuelStatus], Int)? = nil
+  ) {
     let initialSlots = enableFleetBridgeIntegration ? fleetBridgeBus.readActiveSlots(now: now) : [:]
     let gw = initialSlots[.gateway]?.gateway ?? fleetBridgeBus.readFallbackGatewayPayload()
     gatewaySnapshot = gw
 
-    let collectedFuel = fuelCollector.collect(
-      gatewayRoutingModes: gw?.agentRoutingModes ?? [:],
-      now: now
-    )
-    fuelStatuses = collectedFuel
-    let geminiTasks = geminiAppTaskCounter.activeSessionCount(now: now)
-    geminiAppActiveTasks = geminiTasks
+    let collectedFuel: [AgentFuelStatus]
+    let geminiTasks: Int
+    if let precollectedFuel {
+      collectedFuel = precollectedFuel.0
+      geminiTasks = precollectedFuel.1
+      fuelStatuses = collectedFuel
+      geminiAppActiveTasks = geminiTasks
+    } else {
+      collectedFuel = fuelStatuses
+      geminiTasks = geminiAppActiveTasks
+    }
 
     let metrics = selectedWindow.metrics(from: snapshot)
     let codexSnap = breakdown(for: .codex)?.snapshot
@@ -678,7 +691,17 @@ final class MonitorStore: ObservableObject {
       let multi = await scanner.refresh(now: effectiveNow)
       snapshot = multi.combined
       sourceBreakdowns = multi.sources
-      updateBridgeAgentPayload(now: effectiveNow)
+      let slotsForFuel = enableFleetBridgeIntegration ? fleetBridgeBus.readActiveSlots(now: effectiveNow) : [:]
+      let routingModes = (slotsForFuel[.gateway]?.gateway ?? fleetBridgeBus.readFallbackGatewayPayload())?.agentRoutingModes ?? [:]
+      let collector = self.fuelCollector
+      let taskCounter = self.geminiAppTaskCounter
+      let offMainFuel = await Task.detached(priority: .utility) {
+        (
+          collector.collect(gatewayRoutingModes: routingModes, now: effectiveNow),
+          taskCounter.activeSessionCount(now: effectiveNow)
+        )
+      }.value
+      updateBridgeAgentPayload(now: effectiveNow, precollectedFuel: offMainFuel)
 
       guard enableGatewayIntegration,
         let identity = currentLocalIdentity()

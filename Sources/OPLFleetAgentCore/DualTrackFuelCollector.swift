@@ -188,12 +188,15 @@ public struct DualTrackFuelCollector: Sendable {
 
     if isGatewayRouted {
       return AgentFuelStatus(
-        providerID: "codex",
+        providerID: FuelProviderID.codex,
         displayName: "Codex CLI",
         billingMode: .oplGatewayAPIKey,
         gatewayGroupSlug: "codex",
         accountOrEndpointLabel: "模型网关 (\(gatewayOriginHost))",
-        backupSubscriptionAvailable: hasOAuthSubscription
+        primaryWindow: pluginSnapshot?.primaryWindow,
+        secondaryWindow: pluginSnapshot?.secondaryWindow,
+        backupSubscriptionAvailable: hasOAuthSubscription || (pluginSnapshot?.hasWindows == true),
+        sourcePluginID: pluginSnapshot?.pluginID
       )
     }
 
@@ -201,11 +204,14 @@ public struct DualTrackFuelCollector: Sendable {
       !host.lowercased().contains("chatgpt.com")
     {
       return AgentFuelStatus(
-        providerID: "codex",
+        providerID: FuelProviderID.codex,
         displayName: "Codex CLI",
         billingMode: .customAPIKey,
         accountOrEndpointLabel: "API Key · \(host)",
-        backupSubscriptionAvailable: hasOAuthSubscription
+        primaryWindow: pluginSnapshot?.primaryWindow,
+        secondaryWindow: pluginSnapshot?.secondaryWindow,
+        backupSubscriptionAvailable: hasOAuthSubscription || (pluginSnapshot?.hasWindows == true),
+        sourcePluginID: pluginSnapshot?.pluginID
       )
     }
 
@@ -267,7 +273,10 @@ public struct DualTrackFuelCollector: Sendable {
         billingMode: .oplGatewayAPIKey,
         gatewayGroupSlug: "claude",
         accountOrEndpointLabel: "模型网关 (\(gatewayOriginHost))",
-        backupSubscriptionAvailable: hasSubCreds
+        primaryWindow: pluginSnapshot?.primaryWindow,
+        secondaryWindow: pluginSnapshot?.secondaryWindow,
+        backupSubscriptionAvailable: hasSubCreds,
+        sourcePluginID: pluginSnapshot?.pluginID
       )
     }
 
@@ -277,7 +286,10 @@ public struct DualTrackFuelCollector: Sendable {
         displayName: "Claude Code",
         billingMode: .customAPIKey,
         accountOrEndpointLabel: "API Key · \(baseHost)",
-        backupSubscriptionAvailable: hasSubCreds
+        primaryWindow: pluginSnapshot?.primaryWindow,
+        secondaryWindow: pluginSnapshot?.secondaryWindow,
+        backupSubscriptionAvailable: hasSubCreds,
+        sourcePluginID: pluginSnapshot?.pluginID
       )
     }
 
@@ -332,7 +344,10 @@ public struct DualTrackFuelCollector: Sendable {
         billingMode: .oplGatewayAPIKey,
         gatewayGroupSlug: "gemini",
         accountOrEndpointLabel: "模型网关 · Gemini 组",
-        backupSubscriptionAvailable: hasLocalAntigravity || pluginSnapshot != nil
+        primaryWindow: pluginSnapshot?.primaryWindow,
+        secondaryWindow: pluginSnapshot?.secondaryWindow,
+        backupSubscriptionAvailable: hasLocalAntigravity || (pluginSnapshot?.hasWindows == true),
+        sourcePluginID: pluginSnapshot?.pluginID
       )
     }
 
@@ -412,6 +427,19 @@ public struct DualTrackFuelCollector: Sendable {
       resetsDate = frac.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
     } else if let sec = (dict["resets_in_seconds"] as? NSNumber)?.doubleValue {
       resetsDate = now.addingTimeInterval(sec)
+    }
+
+    if let resetsDate, resetsDate.timeIntervalSince1970 <= 86_400 {
+      let idleHint =
+        (dict["resetHint"] as? String)
+        ?? (dict["reset_hint"] as? String)
+        ?? (used <= 0.001 ? "未消耗 · 按需起算" : nil)
+      return SubscriptionRateWindow(
+        label: label,
+        usedPercent: used,
+        resetsAt: nil,
+        resetHint: idleHint
+      )
     }
 
     if let resetsDate, resetsDate <= now {

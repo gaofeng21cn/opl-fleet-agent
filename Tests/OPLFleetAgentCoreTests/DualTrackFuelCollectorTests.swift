@@ -378,4 +378,99 @@ final class DualTrackFuelCollectorTests: XCTestCase {
     let counter = GeminiAppTaskSessionCounter(tasksRootURL: tasksRoot)
     XCTAssertEqual(counter.activeSessionCount(now: now), 1)
   }
+
+  func testGatewayActiveRetainsOfficialSubscriptionWindowsAndNormalizesCodexBarQuirks() throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("dual-track-codexbar-cli-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let now = Date(timeIntervalSince1970: 1_796_478_000)
+    let iso = ISO8601DateFormatter()
+    let reset5hISO = iso.string(from: now.addingTimeInterval(3 * 3600))
+    let reset7dISO = iso.string(from: now.addingTimeInterval(3 * 86_400))
+
+    let codexHome = root.appendingPathComponent(".codex", isDirectory: true)
+    try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
+    try Data(#"{"tokens":{"access_token":"sub-jwt-placeholder"}}"#.utf8)
+      .write(to: codexHome.appendingPathComponent("auth.json"))
+    let codexConfig = """
+      model_provider = "opl"
+
+      [model_providers.opl]
+      base_url = "https://gateway.medopl.com/v1"
+      """
+    try Data(codexConfig.utf8).write(to: codexHome.appendingPathComponent("config.toml"))
+
+    // Exact live `codexbar usage --format json` array shape:
+    // - antigravity reports 10080m weekly in `primary` and 300m 5h in `secondary` with sentinel `1970-01-01T00:00:00Z`
+    // - gemini reports `"source": "Gemini app"`
+    // - codex reports `"source": "oauth"`
+    let liveCLIJSON = """
+      [
+        {
+          "provider": "antigravity",
+          "source": "cli",
+          "error": null,
+          "primary": { "windowMinutes": 10080, "resetsAt": "\(reset7dISO)", "usedPercent": 79.5 },
+          "secondary": { "windowMinutes": 300, "resetsAt": "1970-01-01T00:00:00Z", "usedPercent": 0 }
+        },
+        {
+          "provider": "gemini",
+          "source": "Gemini app",
+          "error": null,
+          "primary": { "windowMinutes": 300, "resetsAt": "\(reset5hISO)", "usedPercent": 16.0 },
+          "secondary": { "windowMinutes": 10080, "resetsAt": "\(reset7dISO)", "usedPercent": 35.0 }
+        },
+        {
+          "provider": "codex",
+          "source": "oauth",
+          "error": null,
+          "primary": { "windowMinutes": 300, "resetsAt": "\(reset5hISO)", "usedPercent": 5.0 },
+          "secondary": { "windowMinutes": 10080, "resetsAt": "\(reset7dISO)", "usedPercent": 12.0 }
+        }
+      ]
+      """
+
+    let cliPlugin = CodexBarQuotaPlugin(
+      homeDirectory: root,
+      customCLIRunner: { Data(liveCLIJSON.utf8) }
+    )
+    // Verify zero TCC-sensitive cross-app container paths are ever probed.
+    for path in cliPlugin.nonTCCSnapshotCandidatePaths() {
+      XCTAssertFalse(path.contains("Group Containers"))
+      XCTAssertFalse(path.contains("Application Support/CodexBar"))
+    }
+
+    let collector = DualTrackFuelCollector(
+      homeDirectory: root,
+      codexHome: codexHome,
+      plugins: [cliPlugin]
+    )
+
+    let statuses = collector.collect(
+      gatewayRoutingModes: ["codex": "gateway_active", "agy": "gateway_active"],
+      gatewayOriginHost: "gateway.medopl.com",
+      now: now
+    )
+
+    let codex = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.codex })
+    XCTAssertEqual(codex.billingMode, .oplGatewayAPIKey)
+    XCTAssertEqual(try XCTUnwrap(codex.primaryWindow?.remainingPercent), 95.0, accuracy: 0.01)
+    XCTAssertEqual(try XCTUnwrap(codex.secondaryWindow?.remainingPercent), 88.0, accuracy: 0.01)
+
+    let agy = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.antigravity })
+    XCTAssertEqual(agy.billingMode, .oplGatewayAPIKey)
+    // Normalized: 5h window in primaryWindow (100% remaining, idle sentinel hint), 7d weekly in secondaryWindow (20.5% remaining).
+    XCTAssertEqual(agy.primaryWindow?.label, "5h 会话窗口")
+    XCTAssertEqual(try XCTUnwrap(agy.primaryWindow?.remainingPercent), 100.0, accuracy: 0.01)
+    XCTAssertNil(agy.primaryWindow?.resetsAt)
+    XCTAssertEqual(agy.primaryWindow?.resetHint, "未消耗 · 按需起算")
+    XCTAssertEqual(agy.secondaryWindow?.label, "7d 周限额")
+    XCTAssertEqual(try XCTUnwrap(agy.secondaryWindow?.remainingPercent), 20.5, accuracy: 0.01)
+
+    let geminiApp = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.geminiApp })
+    XCTAssertEqual(geminiApp.billingMode, .officialSubscription)
+    XCTAssertEqual(try XCTUnwrap(geminiApp.primaryWindow?.remainingPercent), 84.0, accuracy: 0.01)
+    XCTAssertEqual(try XCTUnwrap(geminiApp.secondaryWindow?.remainingPercent), 65.0, accuracy: 0.01)
+  }
 }

@@ -658,11 +658,17 @@ private final class ProbeMemoCache: @unchecked Sendable {
   }
 }
 
-// MARK: - 3. CodexBar Snapshot Plugin (Optional, Strictly Separated, Fail-Open)
+// MARK: - 3. CodexBar CLI & Non-TCC Snapshot Plugin (Optional, Strictly Separated, Fail-Open)
 
-/// Passively reads CodexBar's local snapshots (`widget-snapshot.json`, `quota-snapshot.json`, or `quota.json`).
-/// If CodexBar is not installed, not running (stale snapshot), or encounters an error, fails open (`nil`).
-/// Strictly separates `antigravity` from `gemini_app` and rejects deprecated `gemini-cli` entries.
+/// Queries CodexBar quota snapshots in a strictly fail-open, zero-TCC manner:
+/// 1. Never touches `~/Library/Group Containers` or `~/Library/Application Support/CodexBar`
+///    (avoiding macOS `kTCCServiceAppData` cross-app privacy prompts).
+/// 2. Reads user-owned state files (`explicitCacheURL`, `~/.local/state/codexbar/quota.json`,
+///    or `~/.local/state/opl-fleet/fuel-plugins/.codexbar-cli-cache.json`).
+/// 3. Falls back to running `codexbar usage --format json` (with `AGY_CLI_DISABLE_AUTO_UPDATE=true`,
+///    bounded timeout, and 180s shared memo/disk cache) when installed.
+/// 4. Strictly separates `antigravity` from `gemini_app`, normalizes `5h` vs `7d` window ordering,
+///    and rejects deprecated `gemini-cli` entries.
 public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
   public let pluginID = "codexbar"
   public let supportedProviderIDs: Set<String> = [
@@ -675,20 +681,35 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
   public let homeDirectory: URL
   public let explicitCacheURL: URL?
   public let snapshotTTL: TimeInterval
+  public let cliRefreshInterval: TimeInterval
+  public let enableLiveCLIProbe: Bool
+  private let customCLIRunner: (@Sendable () -> Data?)?
 
   public init(
     homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
     explicitCacheURL: URL? = nil,
-    snapshotTTL: TimeInterval = 45 * 60
+    snapshotTTL: TimeInterval = 45 * 60,
+    cliRefreshInterval: TimeInterval = 180,
+    enableLiveCLIProbe: Bool? = nil,
+    customCLIRunner: (@Sendable () -> Data?)? = nil
   ) {
     self.homeDirectory = homeDirectory
     self.explicitCacheURL = explicitCacheURL
     self.snapshotTTL = max(60, snapshotTTL)
+    self.cliRefreshInterval = max(30, cliRefreshInterval)
+    let isDefaultUserHome =
+      homeDirectory.standardizedFileURL
+      == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
+    self.enableLiveCLIProbe =
+      enableLiveCLIProbe ?? (explicitCacheURL == nil && isDefaultUserHome)
+    self.customCLIRunner = customCLIRunner
   }
 
   public func fetchQuota(for providerID: String, now: Date) -> FuelQuotaPluginSnapshot? {
     guard supportedProviderIDs.contains(providerID) else { return nil }
-    for (url, isExplicit) in candidateURLs() {
+
+    // 1. Check explicit or external non-TCC state files first.
+    for (url, isExplicit, maxAge) in candidateURLs() {
       guard FileManager.default.fileExists(atPath: url.path),
         let data = try? Data(contentsOf: url, options: [.mappedIfSafe]),
         data.count <= 2_097_152
@@ -698,7 +719,7 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
       if !isExplicit {
         if let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey]),
           let mtime = vals.contentModificationDate,
-          now.timeIntervalSince(mtime) > snapshotTTL
+          now.timeIntervalSince(mtime) > maxAge
         {
           continue
         }
@@ -712,7 +733,33 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
         return matched
       }
     }
-    return nil
+
+    // 2. Fail-open CLI probe (`codexbar usage --format json`) with shared 180s memo + disk cache.
+    if let customCLIRunner {
+      guard let data = customCLIRunner() else { return nil }
+      let parsed = Self.parseSnapshotData(data, snapshotTTL: snapshotTTL, now: now)
+      return parsed[providerID]?.hasWindows == true ? parsed[providerID] : nil
+    }
+
+    guard enableLiveCLIProbe else { return nil }
+    let cacheKey = homeDirectory.standardizedFileURL.path
+    if let memoHit = CodexBarCLIMemoCache.shared.lookup(key: cacheKey, now: now) {
+      return memoHit[providerID]
+    }
+
+    let cliData = Self.invokeCodexBarCLI(homeDirectory: homeDirectory)
+    let parsedMap =
+      cliData.map { Self.parseSnapshotData($0, snapshotTTL: snapshotTTL, now: now) } ?? [:]
+    CodexBarCLIMemoCache.shared.store(
+      key: cacheKey,
+      snapshots: parsedMap,
+      ttl: parsedMap.isEmpty ? 60 : cliRefreshInterval,
+      now: now
+    )
+    if let cliData, !parsedMap.isEmpty {
+      Self.persistCLICacheAtomically(cliData, to: cliCacheFileURL())
+    }
+    return parsedMap[providerID]?.hasWindows == true ? parsedMap[providerID] : nil
   }
 
   public static func parseSnapshotData(
@@ -748,7 +795,7 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
       return [:]
     }
 
-    // Schema A: CodexBar `widget-snapshot.json` (`entries: [...]`)
+    // Schema A: `entries: [...]`
     if let entries = root["entries"] as? [[String: Any]] {
       let enabledProviders = (root["enabledProviders"] as? [String]).map { list in
         Set(list.map { $0.lowercased() })
@@ -768,13 +815,15 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
       var result: [String: FuelQuotaPluginSnapshot] = [:]
       for (rawKey, rawVal) in providers {
         guard let dict = rawVal as? [String: Any],
-          dict["error"] == nil,
-          let canonical = canonicalProviderID(rawProvider: rawKey, rawSource: dict["source"] as? String)
+          hasNoProviderError(dict),
+          let canonical = canonicalProviderID(
+            rawProvider: rawKey, rawSource: dict["source"] as? String)
         else {
           continue
         }
         let itemDate =
-          AntigravityLocalServerQuotaPlugin.parseTimestamp(dict["updatedAt"] ?? dict["generatedAt"])
+          AntigravityLocalServerQuotaPlugin.parseTimestamp(
+            dict["updatedAt"] ?? dict["generatedAt"])
           ?? outerDate
         if let itemDate, now.timeIntervalSince(itemDate) > snapshotTTL {
           continue
@@ -789,6 +838,15 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
     return [:]
   }
 
+  private static func hasNoProviderError(_ dict: [String: Any]) -> Bool {
+    guard let err = dict["error"] else { return true }
+    if err is NSNull { return true }
+    if let str = err as? String, str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return true
+    }
+    return false
+  }
+
   private static func parseEntriesArray(
     _ entries: [[String: Any]],
     enabledSet: Set<String>?,
@@ -799,7 +857,7 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
   ) -> [String: FuelQuotaPluginSnapshot] {
     var result: [String: FuelQuotaPluginSnapshot] = [:]
     for entry in entries {
-      guard entry["error"] == nil else { continue }
+      guard hasNoProviderError(entry) else { continue }
       let rawProvider =
         (entry["provider"] as? String)
         ?? (entry["providerID"] as? String)
@@ -814,7 +872,8 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
         continue
       }
       let entryDate =
-        AntigravityLocalServerQuotaPlugin.parseTimestamp(entry["updatedAt"] ?? entry["generatedAt"])
+        AntigravityLocalServerQuotaPlugin.parseTimestamp(
+          entry["updatedAt"] ?? entry["generatedAt"])
         ?? outerDate
       if let entryDate, now.timeIntervalSince(entryDate) > snapshotTTL {
         continue
@@ -861,13 +920,38 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
     observedAt: Date?,
     now: Date
   ) -> FuelQuotaPluginSnapshot? {
+    let rawPrimary = dict["primary"] as? [String: Any]
+    let rawSecondary = dict["secondary"] as? [String: Any]
+
+    let pMins =
+      (rawPrimary?["windowMinutes"] as? NSNumber)?.intValue
+      ?? (rawPrimary?["window_minutes"] as? NSNumber)?.intValue
+    let sMins =
+      (rawSecondary?["windowMinutes"] as? NSNumber)?.intValue
+      ?? (rawSecondary?["window_minutes"] as? NSNumber)?.intValue
+
+    // Normalize window order when a provider (such as Antigravity CLI) reports 7d (10080m) in `primary`
+    // and 5h (300m) in `secondary`, so `primaryWindow` is consistently the 5h session window.
+    let orderedPrimary: [String: Any]?
+    let orderedSecondary: [String: Any]?
+    if let pMins, pMins >= 1_440, let sMins, sMins <= 720 {
+      orderedPrimary = rawSecondary
+      orderedSecondary = rawPrimary
+    } else if rawSecondary == nil, let pMins, pMins >= 1_440 {
+      orderedPrimary = nil
+      orderedSecondary = rawPrimary
+    } else {
+      orderedPrimary = rawPrimary
+      orderedSecondary = rawSecondary
+    }
+
     let primary = DualTrackFuelCollector.parseRateWindow(
-      dict["primary"] as? [String: Any],
+      orderedPrimary,
       defaultLabel: "5h 会话窗口",
       now: now
     )
     let secondary = DualTrackFuelCollector.parseRateWindow(
-      dict["secondary"] as? [String: Any],
+      orderedSecondary,
       defaultLabel: "7d 周限额",
       now: now
     )
@@ -880,38 +964,141 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
     )
   }
 
-  private func candidateURLs() -> [(URL, Bool)] {
-    var urls: [(URL, Bool)] = []
+  private func cliCacheFileURL() -> URL {
+    homeDirectory.appendingPathComponent(
+      ".local/state/opl-fleet/fuel-plugins/.codexbar-cli-cache.json")
+  }
+
+  /// Strictly limited to non-TCC user dotfiles (`~/.local/state/...`); NEVER touches `~/Library/Group Containers`
+  /// or `~/Library/Application Support/CodexBar`.
+  public func nonTCCSnapshotCandidatePaths() -> [String] {
+    candidateURLs().map { $0.0.path }
+  }
+
+  private func candidateURLs() -> [(URL, Bool, TimeInterval)] {
+    var urls: [(URL, Bool, TimeInterval)] = []
     if let explicitCacheURL {
-      urls.append((explicitCacheURL, true))
+      urls.append((explicitCacheURL, true, snapshotTTL))
     }
-    urls.append((homeDirectory.appendingPathComponent(".local/state/codexbar/quota.json"), false))
     urls.append(
       (
-        homeDirectory.appendingPathComponent(
-          "Library/Application Support/CodexBar/widget-snapshot.json"),
-        false
+        homeDirectory.appendingPathComponent(".local/state/codexbar/quota.json"),
+        false,
+        snapshotTTL
       )
     )
-    urls.append(
-      (
-        homeDirectory.appendingPathComponent(
-          "Library/Application Support/CodexBar/quota-snapshot.json"),
-        false
-      )
-    )
-    let groupRoot = homeDirectory.appendingPathComponent(
-      "Library/Group Containers", isDirectory: true)
-    if let children = try? FileManager.default.contentsOfDirectory(
-      at: groupRoot,
-      includingPropertiesForKeys: [.isDirectoryKey],
-      options: [.skipsHiddenFiles]
-    ) {
-      for dir in children where dir.lastPathComponent.localizedCaseInsensitiveContains("codexbar") {
-        urls.append((dir.appendingPathComponent("widget-snapshot.json"), false))
-      }
-    }
+    urls.append((cliCacheFileURL(), false, cliRefreshInterval))
     return urls
+  }
+
+  private static func resolveCLIExecutable(homeDirectory: URL) -> String? {
+    let appRoot = "/" + "Applications"
+    let candidates = [
+      "/opt/homebrew/bin/codexbar",
+      "/usr/local/bin/codexbar",
+      homeDirectory.appendingPathComponent(".local/bin/codexbar").path,
+      "\(appRoot)/CodexBar.app/Contents/Helpers/CodexBarCLI",
+    ]
+    for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+      return path
+    }
+    return nil
+  }
+
+  private static func invokeCodexBarCLI(homeDirectory: URL) -> Data? {
+    #if os(macOS)
+      guard let executable = resolveCLIExecutable(homeDirectory: homeDirectory) else {
+        return nil
+      }
+      let proc = Process()
+      proc.executableURL = URL(fileURLWithPath: executable)
+      proc.arguments = ["usage", "--format", "json"]
+      var env = ProcessInfo.processInfo.environment
+      env["HOME"] = homeDirectory.path
+      env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+      let existingPath = env["PATH"] ?? "/usr/bin:/bin"
+      if !existingPath.contains("/opt/homebrew/bin") {
+        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(existingPath)"
+      }
+      proc.environment = env
+
+      let outPipe = Pipe()
+      proc.standardOutput = outPipe
+      proc.standardError = FileHandle.nullDevice
+
+      let outBox = DataResultBox()
+      let readGroup = DispatchGroup()
+      readGroup.enter()
+      DispatchQueue.global(qos: .utility).async {
+        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+        if !data.isEmpty, data.count <= 2_097_152 {
+          outBox.store(data)
+        }
+        readGroup.leave()
+      }
+
+      let termSema = DispatchSemaphore(value: 0)
+      proc.terminationHandler = { _ in termSema.signal() }
+      do {
+        try proc.run()
+      } catch {
+        try? outPipe.fileHandleForReading.close()
+        return nil
+      }
+
+      if termSema.wait(timeout: .now() + 8.0) == .timedOut {
+        proc.terminate()
+        _ = readGroup.wait(timeout: .now() + 0.5)
+        return nil
+      }
+      _ = readGroup.wait(timeout: .now() + 1.0)
+      return outBox.load()
+    #else
+      return nil
+    #endif
+  }
+
+  private static func persistCLICacheAtomically(_ data: Data, to targetURL: URL) {
+    let dir = targetURL.deletingLastPathComponent()
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let tmp = dir.appendingPathComponent(".codexbar-cli-cache.\(UUID().uuidString).tmp")
+    guard (try? data.write(to: tmp, options: [.atomic])) != nil else { return }
+    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmp.path)
+    if FileManager.default.fileExists(atPath: targetURL.path) {
+      _ = try? FileManager.default.replaceItemAt(targetURL, withItemAt: tmp)
+    } else {
+      try? FileManager.default.moveItem(at: tmp, to: targetURL)
+    }
+  }
+}
+
+private final class CodexBarCLIMemoCache: @unchecked Sendable {
+  static let shared = CodexBarCLIMemoCache()
+
+  private struct Entry {
+    let snapshots: [String: FuelQuotaPluginSnapshot]
+    let expiresAt: Date
+  }
+
+  private let lock = NSLock()
+  private var entries: [String: Entry] = [:]
+
+  func lookup(key: String, now: Date) -> [String: FuelQuotaPluginSnapshot]? {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let entry = entries[key], now < entry.expiresAt else { return nil }
+    return entry.snapshots
+  }
+
+  func store(
+    key: String,
+    snapshots: [String: FuelQuotaPluginSnapshot],
+    ttl: TimeInterval,
+    now: Date
+  ) {
+    lock.lock()
+    entries[key] = Entry(snapshots: snapshots, expiresAt: now.addingTimeInterval(ttl))
+    lock.unlock()
   }
 }
 

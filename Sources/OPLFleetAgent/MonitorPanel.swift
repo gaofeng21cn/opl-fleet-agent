@@ -193,6 +193,8 @@ struct MonitorPanel: View {
     case .unconfigured: badgeText = "未配置"
     }
 
+    let hasSubscriptionGauges = item.primaryWindow != nil || item.secondaryWindow != nil
+
     return VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 6) {
         Text(item.displayName)
@@ -208,7 +210,7 @@ struct MonitorPanel: View {
           Text("\(store.geminiAppActiveTasks) 活跃任务")
             .font(.caption2.monospacedDigit())
             .foregroundStyle(.secondary)
-        } else if item.backupSubscriptionAvailable {
+        } else if item.backupSubscriptionAvailable && !hasSubscriptionGauges {
           Text("含订阅备份")
             .font(.caption2)
             .foregroundStyle(.tertiary)
@@ -239,6 +241,12 @@ struct MonitorPanel: View {
             .font(.caption2)
             .foregroundStyle(.secondary)
         }
+        if let w1 = item.primaryWindow {
+          subscriptionBar(w1)
+        }
+        if let w2 = item.secondaryWindow {
+          subscriptionBar(w2)
+        }
 
       case .officialSubscription:
         if let w1 = item.primaryWindow {
@@ -247,7 +255,7 @@ struct MonitorPanel: View {
         if let w2 = item.secondaryWindow {
           subscriptionBar(w2)
         }
-        if item.primaryWindow == nil && item.secondaryWindow == nil {
+        if !hasSubscriptionGauges {
           Text(item.accountOrEndpointLabel ?? "官方订阅就绪")
             .font(.caption2)
             .foregroundStyle(.secondary)
@@ -257,6 +265,12 @@ struct MonitorPanel: View {
         Text(item.accountOrEndpointLabel ?? "自定义第三方 API Key")
           .font(.caption2)
           .foregroundStyle(.secondary)
+        if let w1 = item.primaryWindow {
+          subscriptionBar(w1)
+        }
+        if let w2 = item.secondaryWindow {
+          subscriptionBar(w2)
+        }
 
       case .unconfigured:
         Text("尚未配置有效凭证")
