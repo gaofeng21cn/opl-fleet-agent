@@ -45,7 +45,7 @@ if grep -Fq 'brew upgrade --cask' "$ROOT_DIR/Sources/OPLFleetAgent/MonitorPanel.
   echo "MonitorPanel.swift must not replace in-app updates with a Homebrew CLI upgrade hint." >&2
   exit 1
 fi
-grep -Fq 'opl-mac-menubar-kit' "$ROOT_DIR/Package.swift"
+grep -Fq 'opl-menubar-kit' "$ROOT_DIR/Package.swift"
 grep -Fq 'OPLMenuBarFooter' "$ROOT_DIR/Sources/OPLFleetAgent/MonitorPanel.swift"
 grep -Fq 'OPLAppUpdater' "$ROOT_DIR/Sources/OPLFleetAgent/AppUpdater.swift"
 

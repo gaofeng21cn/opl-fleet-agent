@@ -23,7 +23,7 @@ final class OPLFleetAgentAppDelegate: NSObject, NSApplicationDelegate {
       .environmentObject(store)
       .environmentObject(updater)
     let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 380, height: 460),
+      contentRect: NSRect(x: 0, y: 0, width: 380, height: 520),
       styleMask: [.titled, .closable],
       backing: .buffered,
       defer: false
@@ -35,5 +35,15 @@ final class OPLFleetAgentAppDelegate: NSObject, NSApplicationDelegate {
 
     previewWindow = window
     NSApplication.shared.activate(ignoringOtherApps: true)
+  }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
+  {
+    store?.revealStandaloneMenuBarIcon()
+    return true
+  }
+
+  func applicationWillTerminate(_ notification: Notification) {
+    store?.stop()
   }
 }

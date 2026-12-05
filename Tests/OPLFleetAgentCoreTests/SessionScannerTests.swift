@@ -32,7 +32,8 @@ final class SessionScannerTests: XCTestCase {
     try Data(contents.utf8).write(to: log)
     try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: log.path)
 
-    let snapshot = await SessionScanner(codexHome: temporaryRoot, calendar: calendar).refresh(now: now)
+    let snapshot = await SessionScanner(codexHome: temporaryRoot, calendar: calendar).refresh(
+      now: now)
 
     XCTAssertEqual(snapshot.oneMinute.requestCount, 1)
     XCTAssertEqual(snapshot.oneMinute.totalTokens, 120)

@@ -16,7 +16,7 @@
     "status": "ready"
   },
   "node": {
-    "agent_version": "0.2.62",
+    "agent_version": "0.2.63",
     "display_name": "Fixture Node",
     "platform": "macOS",
     "stable_node_id": "fixture-node"

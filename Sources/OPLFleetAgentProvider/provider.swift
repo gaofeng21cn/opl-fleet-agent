@@ -62,6 +62,8 @@ struct OPLFleetAgentProviderCommand {
         let cacheProjection = OPLFleetAgentProvider.telemetry(
           usage: usage,
           identity: identity,
+          cpuPercent: lastKnown?.cpuPercent,
+          network: lastKnown?.networkTelemetry(),
           now: now
         )
         try? lastKnownStore.save(cacheProjection)

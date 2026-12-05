@@ -10,7 +10,7 @@ public enum OPLFleetAgentProtocol {
   public static let productName = "OPL Fleet Agent"
   public static let gatewayProductName = "OPL Fleet Gateway"
   public static let gatewayShortName = "Fleet Gateway"
-  public static let defaultAgentVersion = "0.2.62"
+  public static let defaultAgentVersion = "0.2.63"
   public static let agentVersion = resolveAgentVersion()
   public static let modes = ["local", "direct", "fleet"]
   public static let capabilities = [
@@ -29,18 +29,19 @@ public enum OPLFleetAgentProtocol {
       return version
     }
     if let executableURL {
-      let siblingInfoPlistURL = executableURL
+      let siblingInfoPlistURL =
+        executableURL
         .resolvingSymlinksInPath()
         .deletingLastPathComponent()
         .deletingLastPathComponent()
         .appendingPathComponent("Info.plist")
       if let data = try? Data(contentsOf: siblingInfoPlistURL),
-         let plist = try? PropertyListSerialization.propertyList(
-           from: data,
-           options: [],
-           format: nil
-         ) as? [String: Any],
-         let version = shortVersion(from: plist)
+        let plist = try? PropertyListSerialization.propertyList(
+          from: data,
+          options: [],
+          format: nil
+        ) as? [String: Any],
+        let version = shortVersion(from: plist)
       {
         return version
       }
@@ -50,9 +51,9 @@ public enum OPLFleetAgentProtocol {
 
   private static func shortVersion(from info: [String: Any]?) -> String? {
     guard let info,
-          let identifier = info["CFBundleIdentifier"] as? String,
-          identifier == bundleIdentifier,
-          let raw = info["CFBundleShortVersionString"] as? String
+      let identifier = info["CFBundleIdentifier"] as? String,
+      identifier == bundleIdentifier,
+      let raw = info["CFBundleShortVersionString"] as? String
     else {
       return nil
     }

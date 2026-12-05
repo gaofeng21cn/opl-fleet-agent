@@ -1,11 +1,13 @@
 import AppKit
 import OPLFleetAgentCore
+import OPLFleetBridgeKit
 import OPLMacMenuBarKit
 import SwiftUI
 
 struct MonitorPanel: View {
   @EnvironmentObject private var store: MonitorStore
   @EnvironmentObject private var updater: AppUpdater
+  @State private var fuelExpanded = true
   @State private var sourcesExpanded = false
   @State private var settingsExpanded = false
 
@@ -18,6 +20,10 @@ struct MonitorPanel: View {
       header
       Divider()
       throughput
+      if !store.fuelStatuses.isEmpty || store.gatewaySnapshot?.signedIn == true {
+        Divider()
+        fuelSection
+      }
       Divider()
       sourcesSection
       Divider()
@@ -32,7 +38,8 @@ struct MonitorPanel: View {
   private var header: some View {
     OPLMenuBarHeader(
       title: OPLFleetAgentProtocol.productName,
-      subtitle: "\(statusText) · \(store.snapshot.generatedAt.formatted(date: .omitted, time: .shortened))",
+      subtitle:
+        "\(statusText) · \(store.snapshot.generatedAt.formatted(date: .omitted, time: .shortened))",
       statusColor: statusColor,
       icon: {
         RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -44,33 +51,37 @@ struct MonitorPanel: View {
               .foregroundStyle(Color.accentColor)
           }
           .accessibilityHidden(true)
-      }
-    ) {
-      HStack(spacing: 4) {
-        HeaderIconButton(
-          systemName: "arrow.clockwise",
-          help: "立即刷新",
-          isDisabled: store.isRefreshing
-        ) {
-          Task { await store.refresh() }
-        }
+      },
+      trailing: {
+        HStack(spacing: 4) {
+          HeaderIconButton(
+            systemName: "arrow.clockwise",
+            help: "立即刷新",
+            isDisabled: store.isRefreshing
+          ) {
+            Task { await store.refresh() }
+          }
 
-        Menu {
-          Button("打开 Codex 会话目录", action: store.openSessionsDirectory)
-          Button("打开 Antigravity 会话目录", action: store.openAntigravityDirectory)
-        } label: {
-          Image(systemName: "folder")
-            .font(.system(size: 14, weight: .medium))
-            .frame(width: 24, height: 24)
-            .contentShape(Rectangle())
+          Menu {
+            Button("打开 Codex 会话目录", action: store.openSessionsDirectory)
+            Button("打开 Antigravity 会话目录", action: store.openAntigravityDirectory)
+            if store.gatewaySnapshot != nil {
+              Divider()
+              Button("打开 Gateway 配置…", action: store.openGatewayConfigurator)
+            }
+          } label: {
+            Image(systemName: "folder")
+              .font(.system(size: 14, weight: .medium))
+              .frame(width: 24, height: 24)
+              .contentShape(Rectangle())
+          }
+          .menuStyle(.borderlessButton)
+          .menuIndicator(.hidden)
+          .fixedSize()
+          .foregroundStyle(.secondary)
+          .help("打开会话目录与网关配置")
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .foregroundStyle(.secondary)
-        .help("打开会话目录")
-      }
-    }
+      })
   }
 
   private var throughput: some View {
@@ -114,9 +125,11 @@ struct MonitorPanel: View {
 
       HStack(spacing: 0) {
         RateColumn(title: "输入", value: metrics.inputTokensPerSecond, color: .accentColor)
-        RateColumn(title: "缓存", value: metrics.cachedInputTokensPerSecond, color: .accentColor.opacity(0.65))
+        RateColumn(
+          title: "缓存", value: metrics.cachedInputTokensPerSecond, color: .accentColor.opacity(0.65))
         RateColumn(title: "输出", value: metrics.outputTokensPerSecond, color: .secondary)
-        RateColumn(title: "推理", value: metrics.reasoningTokensPerSecond, color: .secondary.opacity(0.65))
+        RateColumn(
+          title: "推理", value: metrics.reasoningTokensPerSecond, color: .secondary.opacity(0.65))
       }
 
       HStack(spacing: 16) {
@@ -128,6 +141,157 @@ struct MonitorPanel: View {
       .foregroundStyle(.secondary)
     }
     .padding(16)
+  }
+
+  private var fuelSection: some View {
+    OPLMenuBarCollapsibleSection(
+      title: "燃料与配额",
+      systemImage: "gauge.with.dots.needle.67percent",
+      summary: fuelSummaryText,
+      isExpanded: $fuelExpanded
+    ) {
+      VStack(alignment: .leading, spacing: 8) {
+        if let gw = store.gatewaySnapshot, gw.signedIn {
+          HStack {
+            Label("模型网关", systemImage: "key.radiowaves.forward")
+              .font(.caption.weight(.semibold))
+            Spacer()
+            if let bal = gw.formattedBalance {
+              Text("余额 \(bal)")
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(Color.accentColor)
+            }
+            if let today = gw.todayCost {
+              let sym = gw.balanceCurrency.uppercased() == "CNY" ? "¥" : "$"
+              Text(String(format: "· 今日 %@%.2f", sym, today))
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+          }
+          .padding(8)
+          .background(
+            .quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+
+        ForEach(store.fuelStatuses) { item in
+          standaloneFuelRow(item)
+        }
+      }
+    }
+  }
+
+  private func standaloneFuelRow(_ item: AgentFuelStatus) -> some View {
+    let badgeText: String
+    switch item.billingMode {
+    case .oplGatewayAPIKey: badgeText = "Gateway 密钥池"
+    case .officialSubscription: badgeText = "官方订阅窗口"
+    case .customAPIKey: badgeText = "自定义 API Key"
+    case .unconfigured: badgeText = "未配置"
+    }
+
+    return VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 6) {
+        Text(item.displayName)
+          .font(.caption.weight(.semibold))
+        Text(badgeText)
+          .font(.caption2.weight(.medium))
+          .foregroundStyle(item.billingMode == .oplGatewayAPIKey ? Color.accentColor : .secondary)
+          .padding(.horizontal, 6)
+          .padding(.vertical, 1)
+          .background(.quaternary, in: Capsule())
+        Spacer()
+        if item.backupSubscriptionAvailable {
+          Text("含订阅备份")
+            .font(.caption2)
+            .foregroundStyle(.tertiary)
+        }
+      }
+
+      switch item.billingMode {
+      case .oplGatewayAPIKey:
+        if let slug = item.gatewayGroupSlug,
+          let grp = store.gatewaySnapshot?.groupQuotas.first(where: {
+            $0.groupSlug.lowercased() == slug.lowercased()
+          })
+        {
+          HStack(spacing: 4) {
+            Text(grp.maskedKey)
+              .font(.caption2.monospaced())
+            if let rem = grp.remainingQuotaUSD, !grp.unlimited {
+              Text(String(format: "· 密钥余量 $%.2f", rem))
+                .font(.caption2.monospacedDigit())
+            } else {
+              Text("· 共享网关账户余额")
+                .font(.caption2)
+            }
+          }
+          .foregroundStyle(.secondary)
+        } else {
+          Text(item.accountOrEndpointLabel ?? "已路由至 模型网关")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+
+      case .officialSubscription:
+        if let w1 = item.primaryWindow {
+          subscriptionBar(w1)
+        }
+        if let w2 = item.secondaryWindow {
+          subscriptionBar(w2)
+        }
+        if item.primaryWindow == nil && item.secondaryWindow == nil {
+          Text(item.accountOrEndpointLabel ?? "官方订阅就绪")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+
+      case .customAPIKey:
+        Text(item.accountOrEndpointLabel ?? "自定义第三方 API Key")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+
+      case .unconfigured:
+        Text("尚未配置有效凭证")
+          .font(.caption2)
+          .foregroundStyle(.tertiary)
+      }
+    }
+    .padding(8)
+    .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+  }
+
+  private func subscriptionBar(_ win: SubscriptionRateWindow) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      HStack {
+        Text(win.label)
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+        Spacer()
+        Text("剩余 \(Int(round(win.remainingPercent)))%")
+          .font(.caption2.weight(.medium).monospacedDigit())
+        if let hint = win.resetHint, !hint.isEmpty {
+          Text("· \(hint)")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+      }
+      ProgressView(value: win.remainingPercent, total: 100)
+        .controlSize(.small)
+        .tint(
+          win.remainingPercent < 15 ? .red : (win.remainingPercent < 35 ? .orange : .accentColor))
+    }
+  }
+
+  private var fuelSummaryText: String {
+    if let gw = store.gatewaySnapshot, let bal = gw.formattedBalance {
+      return "Gateway \(bal)"
+    }
+    if let firstSub = store.fuelStatuses.first(where: { $0.billingMode == .officialSubscription }),
+      let w1 = firstSub.primaryWindow
+    {
+      return "\(firstSub.displayName) 剩余 \(Int(round(w1.remainingPercent)))%"
+    }
+    return "\(store.fuelStatuses.count) 项计费源"
   }
 
   private var sourcesSection: some View {
@@ -223,6 +387,17 @@ struct MonitorPanel: View {
         )
         .toggleStyle(.switch)
         .controlSize(.small)
+      }
+    } moreMenu: {
+      Toggle(
+        "合并舰队组件为单状态栏图标",
+        isOn: Binding(
+          get: { store.bridgeCooperationEnabled },
+          set: { store.setBridgeCooperationEnabled($0) }
+        )
+      )
+      if store.gatewaySnapshot != nil {
+        Button("打开 Gateway 配置…", action: store.openGatewayConfigurator)
       }
     }
   }
@@ -355,17 +530,6 @@ struct MonitorPanel: View {
     case .live:
       return .green
     }
-  }
-
-  private var appVersionLabel: String {
-    guard
-      let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-        as? String,
-      !version.isEmpty
-    else {
-      return "dev"
-    }
-    return "v\(version)"
   }
 
   private var statusText: String {

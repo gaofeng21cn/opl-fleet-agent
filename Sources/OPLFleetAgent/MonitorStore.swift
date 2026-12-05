@@ -1,5 +1,6 @@
 import AppKit
 import OPLFleetAgentCore
+import OPLFleetBridgeKit
 import ServiceManagement
 import SwiftUI
 
@@ -21,11 +22,21 @@ final class MonitorStore: ObservableObject {
   @Published private(set) var ambientMachineID: String
   @Published private(set) var ambientConnection: AmbientOpsConnectionState = .disabled
 
+  @Published private(set) var fuelStatuses: [AgentFuelStatus] = []
+  @Published private(set) var gatewaySnapshot: FleetGatewaySlotPayload?
+  @Published private(set) var bridgeState: FleetBridgeState
+  @Published private(set) var bridgeCooperationEnabled: Bool
+  @Published var bridgeSelectedTab: FleetBridgeTab = .fuel
+  @Published var fleetNotificationsEnabled: Bool
+
   let sessionsURL: URL
   let antigravityBrainRoots: [URL]
 
   private let userDefaults: UserDefaults
   private let enableGatewayIntegration: Bool
+  private let enableFleetBridgeIntegration: Bool
+  private let fleetBridgeBus: FleetBridgeBus
+  private let fuelCollector: DualTrackFuelCollector
   private let scanner: MultiSourceSessionScanner
   private let ambientPetCatalog: AmbientOpsPetAssetCatalog
   private let hardwareFingerprint: String?
@@ -38,6 +49,7 @@ final class MonitorStore: ObservableObject {
   private var runtimeIdentityMigrationCount = 0
   private var pendingRefresh = false
   private var refreshLoop: Task<Void, Never>?
+  private var bridgeHeartbeatLoop: Task<Void, Never>?
   private var ambientPushTask: Task<Void, Never>?
   private var ambientRetryTask: Task<Void, Never>?
   private var ambientFailureCount = 0
@@ -48,11 +60,13 @@ final class MonitorStore: ObservableObject {
   private var openedAmbientPairingRequestID: String?
   private var lastObservedSnapshot: AmbientOpsAgentSnapshot?
   private var latestObservation: AmbientOpsMachineObservation?
+  private var lastPublishedAgentPayload: FleetAgentSlotPayload?
   private var directServer: AmbientOpsDirectServer?
   private var hostTelemetry = HostTelemetrySampler()
   private let crommaSessionCounter = CrommaCodeSessionCounter(
     sessionsFileURL: CrommaCodeSessionCounter.defaultSessionsFileURL())
   private var ambientPetTracker = AmbientOpsPetTracker()
+
   private static let selectedWindowDefaultsKey = "selectedMetricWindow"
   private static let refreshCadenceDefaultsKey = "refreshCadenceSeconds"
   private static let ambientEnabledDefaultsKey = "ambientOpsEnabled"
@@ -66,6 +80,9 @@ final class MonitorStore: ObservableObject {
     antigravityBrainRoots: [URL] = AntigravitySessionScanner.defaultBrainRoots(),
     userDefaults: UserDefaults = .standard,
     enableGatewayIntegration: Bool = true,
+    enableFleetBridgeIntegration: Bool? = nil,
+    fleetBridgeBus: FleetBridgeBus = FleetBridgeBus(),
+    fuelCollector: DualTrackFuelCollector? = nil,
     hardwareFingerprint: String? = AmbientOpsMachineIdentity.currentHardwareFingerprint(),
     hostNameProvider: @escaping @Sendable () -> String = {
       Host.current().localizedName ?? ProcessInfo.processInfo.hostName
@@ -75,11 +92,25 @@ final class MonitorStore: ObservableObject {
   ) {
     self.userDefaults = userDefaults
     self.enableGatewayIntegration = enableGatewayIntegration
+    self.enableFleetBridgeIntegration = enableFleetBridgeIntegration ?? enableGatewayIntegration
+    self.fleetBridgeBus = fleetBridgeBus
+    self.fuelCollector = fuelCollector ?? DualTrackFuelCollector(codexHome: codexHome)
     self.hardwareFingerprint = hardwareFingerprint
     self.hostNameProvider = hostNameProvider
     let resolvedKeychain = ambientKeychain ?? AmbientOpsKeychain()
     self.ambientKeychain = resolvedKeychain
     self.gatewayStatusClient = gatewayStatusClient
+
+    let savedCoop =
+      userDefaults.object(forKey: FleetBridgeElection.cooperationDefaultsKey) as? Bool ?? true
+    self.bridgeCooperationEnabled = savedCoop
+    self.bridgeState = FleetBridgeElection.evaluate(
+      selfSlot: .agent,
+      cooperationEnabled: savedCoop,
+      slots: [:]
+    )
+    self.fleetNotificationsEnabled = FleetBridgeNotificationRouter.shared.notificationsEnabled
+
     let savedWindow = userDefaults.string(forKey: Self.selectedWindowDefaultsKey)
     let savedCadence = userDefaults.double(forKey: Self.refreshCadenceDefaultsKey)
     selectedWindow = savedWindow.flatMap(MetricWindow.init(rawValue:)) ?? .oneMinute
@@ -163,6 +194,11 @@ final class MonitorStore: ObservableObject {
     AmbientOpsMachineIdentity.defaultLocalMachineID(hostName: hostNameProvider())
   }
 
+  var shouldInsertMenuBarItem: Bool {
+    guard enableFleetBridgeIntegration else { return true }
+    return bridgeState.shouldShowStatusItem
+  }
+
   private func currentLocalIdentity(for machineID: String? = nil) -> AmbientOpsMachineIdentity? {
     let resolvedID = machineID ?? ambientMachineID
     let hostName = hostNameProvider()
@@ -208,12 +244,88 @@ final class MonitorStore: ObservableObject {
     }
   }
 
+  func setBridgeCooperationEnabled(_ enabled: Bool) {
+    bridgeCooperationEnabled = enabled
+    userDefaults.set(enabled, forKey: FleetBridgeElection.cooperationDefaultsKey)
+    syncFleetBridgeHeartbeat()
+  }
+
+  func revealStandaloneMenuBarIcon() {
+    if !shouldInsertMenuBarItem {
+      setBridgeCooperationEnabled(false)
+    }
+  }
+
+  func setFleetNotificationsEnabled(_ enabled: Bool) {
+    FleetBridgeNotificationRouter.shared.notificationsEnabled = enabled
+    fleetNotificationsEnabled = enabled
+  }
+
+  func sendBridgeAction(_ command: FleetBridgeActionCommand) {
+    try? fleetBridgeBus.enqueueAction(command)
+    if command.action == "open_gateway_window" {
+      if let url = NSWorkspace.shared.urlForApplication(
+        withBundleIdentifier: "com.onepersonlab.codex-model-manager")
+      {
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+      } else {
+        launchInstalledApp(named: ["CodexModelManager.app"])
+      }
+    } else if command.action == "open_opl_app" || command.action == "open_flow_dashboard" {
+      launchInstalledApp(named: ["One Person Lab.app"])
+    } else if command.action == "open_link_pairing" {
+      launchInstalledApp(named: ["OPL Link.app"])
+    }
+  }
+
+  func openGatewayConfigurator() {
+    sendBridgeAction(
+      FleetBridgeActionCommand(targetSlot: .gateway, action: "open_gateway_window")
+    )
+  }
+
+  private func launchInstalledApp(named candidates: [String]) {
+    let searchRoots = ["/Applications", "\(NSHomeDirectory())/Applications"]
+    let fm = FileManager.default
+    for name in candidates {
+      for root in searchRoots {
+        let path = "\(root)/\(name)"
+        if fm.fileExists(atPath: path) {
+          NSWorkspace.shared.openApplication(
+            at: URL(fileURLWithPath: path),
+            configuration: NSWorkspace.OpenConfiguration()
+          )
+          return
+        }
+      }
+    }
+  }
+
   func start() {
     guard refreshLoop == nil else { return }
-    directServer?.start()
+    if ambientEnabled {
+      directServer?.start()
+    }
     scheduleRefreshLoop()
+    scheduleBridgeHeartbeatLoopIfNeeded()
     if enableGatewayIntegration {
       refreshAmbientConfiguration()
+    }
+  }
+
+  func stop() {
+    refreshLoop?.cancel()
+    refreshLoop = nil
+    bridgeHeartbeatLoop?.cancel()
+    bridgeHeartbeatLoop = nil
+    ambientPushTask?.cancel()
+    ambientPushTask = nil
+    ambientRetryTask?.cancel()
+    ambientRetryTask = nil
+    directServer?.stop()
+    ambientDiscovery.stop()
+    if enableFleetBridgeIntegration {
+      fleetBridgeBus.removeSlot(.agent)
     }
   }
 
@@ -228,6 +340,7 @@ final class MonitorStore: ObservableObject {
     guard window != selectedWindow else { return }
     selectedWindow = window
     userDefaults.set(window.rawValue, forKey: Self.selectedWindowDefaultsKey)
+    updateBridgeAgentPayload(now: Date())
   }
 
   private func scheduleRefreshLoop() {
@@ -242,6 +355,148 @@ final class MonitorStore: ObservableObject {
     }
   }
 
+  private func scheduleBridgeHeartbeatLoopIfNeeded() {
+    guard enableFleetBridgeIntegration, bridgeHeartbeatLoop == nil else { return }
+    bridgeHeartbeatLoop = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(4))
+        guard let self else { return }
+        self.syncFleetBridgeHeartbeat()
+      }
+    }
+  }
+
+  private func syncFleetBridgeHeartbeat(now: Date = Date()) {
+    guard enableFleetBridgeIntegration else { return }
+    if let savedCoop = userDefaults.object(forKey: FleetBridgeElection.cooperationDefaultsKey)
+      as? Bool,
+      savedCoop != bridgeCooperationEnabled
+    {
+      bridgeCooperationEnabled = savedCoop
+    }
+    for cmd in fleetBridgeBus.drainActions(for: .agent) {
+      if cmd.action == "refresh_fuel" {
+        Task { await self.refresh() }
+      }
+    }
+    if let payload = lastPublishedAgentPayload {
+      try? fleetBridgeBus.publishSlot(
+        FleetBridgeSlotEnvelope(
+          slotId: .agent,
+          appName: OPLFleetAgentProtocol.productName,
+          updatedAt: now,
+          agent: payload
+        )
+      )
+    }
+    let slots = fleetBridgeBus.readActiveSlots(now: now)
+    gatewaySnapshot = slots[.gateway]?.gateway
+    bridgeState = FleetBridgeElection.evaluate(
+      selfSlot: .agent,
+      cooperationEnabled: bridgeCooperationEnabled,
+      slots: slots
+    )
+  }
+
+  private func updateBridgeAgentPayload(now: Date) {
+    let initialSlots = enableFleetBridgeIntegration ? fleetBridgeBus.readActiveSlots(now: now) : [:]
+    let gw = initialSlots[.gateway]?.gateway ?? fleetBridgeBus.readFallbackGatewayPayload()
+    gatewaySnapshot = gw
+
+    let collectedFuel = fuelCollector.collect(
+      gatewayRoutingModes: gw?.agentRoutingModes ?? [:],
+      now: now
+    )
+    fuelStatuses = collectedFuel
+
+    let metrics = selectedWindow.metrics(from: snapshot)
+    let codexSnap = breakdown(for: .codex)?.snapshot
+    let agySnap = breakdown(for: .antigravity)?.snapshot
+    let codexTps = codexSnap.map { selectedWindow.metrics(from: $0).tokensPerSecond }
+    let agyTps = agySnap.map { selectedWindow.metrics(from: $0).tokensPerSecond }
+
+    let isoFormatter = ISO8601DateFormatter()
+    let mappedProviders: [ProviderFuelItem] = collectedFuel.map { item in
+      let mode: FuelBillingMode
+      switch item.billingMode {
+      case .oplGatewayAPIKey: mode = .oplGatewayAPIKey
+      case .officialSubscription: mode = .officialSubscription
+      case .customAPIKey: mode = .customAPIKey
+      case .unconfigured: mode = .unconfigured
+      }
+      let pWin = item.primaryWindow.map { w in
+        FuelWindowGauge(
+          label: w.label,
+          usedPercent: w.usedPercent,
+          resetsAtISO: w.resetsAt.map { isoFormatter.string(from: $0) },
+          resetHint: w.resetHint
+        )
+      }
+      let sWin = item.secondaryWindow.map { w in
+        FuelWindowGauge(
+          label: w.label,
+          usedPercent: w.usedPercent,
+          resetsAtISO: w.resetsAt.map { isoFormatter.string(from: $0) },
+          resetHint: w.resetHint
+        )
+      }
+      let tps: Double?
+      let activeCount: Int
+      switch item.providerID {
+      case "codex":
+        tps = codexEnabled ? codexTps : nil
+        activeCount = codexSnap?.activeSessions ?? 0
+      case "agy":
+        tps = antigravityEnabled ? agyTps : nil
+        activeCount = agySnap?.activeSessions ?? 0
+      default:
+        tps = nil
+        activeCount = 0
+      }
+      return ProviderFuelItem(
+        providerId: item.providerID,
+        displayName: item.displayName,
+        billingMode: mode,
+        accountOrEndpointLabel: item.accountOrEndpointLabel,
+        primaryWindow: pWin,
+        secondaryWindow: sWin,
+        gatewayGroupSlug: item.gatewayGroupSlug,
+        tokensPerSecond: tps,
+        activeSessions: activeCount,
+        backupSubscriptionAvailable: item.backupSubscriptionAvailable
+      )
+    }
+
+    let agentPayload = FleetAgentSlotPayload(
+      tokensPerSecond: metrics.tokensPerSecond,
+      requestsPerMinute: metrics.requestsPerMinute,
+      activeSessions: snapshot.activeSessions,
+      cacheRatio: metrics.cacheRatio,
+      windowLabel: selectedWindow.rawValue,
+      providers: mappedProviders,
+      cockpitStatusLabel: ambientEnabled ? ambientConnection.label : nil
+    )
+    lastPublishedAgentPayload = agentPayload
+
+    if enableFleetBridgeIntegration {
+      try? fleetBridgeBus.publishSlot(
+        FleetBridgeSlotEnvelope(
+          slotId: .agent,
+          appName: OPLFleetAgentProtocol.productName,
+          updatedAt: now,
+          agent: agentPayload
+        )
+      )
+      let activeSlots = fleetBridgeBus.readActiveSlots(now: now)
+      gatewaySnapshot = activeSlots[.gateway]?.gateway ?? gw
+      bridgeState = FleetBridgeElection.evaluate(
+        selfSlot: .agent,
+        cooperationEnabled: bridgeCooperationEnabled,
+        slots: activeSlots
+      )
+    }
+  }
+
   func refresh(now: Date? = nil) async {
     if isRefreshing {
       pendingRefresh = true
@@ -252,9 +507,12 @@ final class MonitorStore: ObservableObject {
 
     repeat {
       pendingRefresh = false
-      let multi = await scanner.refresh(now: now ?? Date())
+      let effectiveNow = now ?? Date()
+      let multi = await scanner.refresh(now: effectiveNow)
       snapshot = multi.combined
       sourceBreakdowns = multi.sources
+      updateBridgeAgentPayload(now: effectiveNow)
+
       guard enableGatewayIntegration,
         let identity = currentLocalIdentity()
       else { continue }
@@ -297,6 +555,11 @@ final class MonitorStore: ObservableObject {
   func setAmbientEnabled(_ enabled: Bool) {
     ambientEnabled = enabled
     userDefaults.set(enabled, forKey: Self.ambientEnabledDefaultsKey)
+    if enabled {
+      directServer?.start()
+    } else {
+      directServer?.stop()
+    }
     resetAmbientPairing()
     resetAmbientEndpointFailures()
     ambientConflictDetector.reset()
@@ -417,6 +680,7 @@ final class MonitorStore: ObservableObject {
   }
 
   func quit() {
+    stop()
     NSApplication.shared.terminate(nil)
   }
 
