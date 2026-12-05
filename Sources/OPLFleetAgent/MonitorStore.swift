@@ -305,6 +305,8 @@ final class MonitorStore: ObservableObject {
     guard refreshLoop == nil else { return }
     if ambientEnabled {
       directServer?.start()
+    } else {
+      directServer?.stop()
     }
     scheduleRefreshLoop()
     scheduleBridgeHeartbeatLoopIfNeeded()
