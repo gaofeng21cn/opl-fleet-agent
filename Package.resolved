@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/gaofeng21cn/opl-menubar-kit",
       "state" : {
-        "revision" : "208fdfaa2165009e5790ecd8b47dfab5d347487b",
-        "version" : "0.7.0"
+        "revision" : "0730bdfd162eebca697382e436b8e082b1de7e87",
+        "version" : "0.8.0"
       }
     },
     {

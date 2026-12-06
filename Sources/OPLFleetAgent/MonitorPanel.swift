@@ -23,20 +23,20 @@ struct MonitorPanel: View {
     VStack(spacing: 0) {
       header
       Divider()
-      throughput
-      if !store.fuelStatuses.isEmpty || store.gatewaySnapshot?.signedIn == true {
-        Divider()
-        fuelSection
+      VStack(spacing: 10) {
+        throughput
+        if !store.fuelStatuses.isEmpty || store.gatewaySnapshot?.signedIn == true {
+          fuelSection
+        }
+        sourcesSection
+        settings
       }
-      Divider()
-      sourcesSection
-      Divider()
-      settings
+      .padding(.horizontal, 12)
+      .padding(.vertical, 10)
       Divider()
       footer
     }
-    .frame(width: OPLMenuBarStyle.defaultWidth)
-    .fixedSize(horizontal: false, vertical: true)
+    .oplMenuBarSurface(width: 400)
   }
 
   private var header: some View {
@@ -127,24 +127,24 @@ struct MonitorPanel: View {
         }
       }
 
-      HStack(spacing: 0) {
-        RateColumn(title: "输入", value: metrics.inputTokensPerSecond, color: .accentColor)
-        RateColumn(
-          title: "缓存", value: metrics.cachedInputTokensPerSecond, color: .accentColor.opacity(0.65))
-        RateColumn(title: "输出", value: metrics.outputTokensPerSecond, color: .secondary)
-        RateColumn(
-          title: "推理", value: metrics.reasoningTokensPerSecond, color: .secondary.opacity(0.65))
+      HStack(spacing: 6) {
+        RateColumn(title: "输入", value: max(0, metrics.inputTokensPerSecond - metrics.cachedInputTokensPerSecond), color: .blue)
+        RateColumn(title: "缓存", value: metrics.cachedInputTokensPerSecond, color: .cyan)
+        RateColumn(title: "输出", value: metrics.outputTokensPerSecond, color: .indigo)
+        RateColumn(title: "推理", value: metrics.reasoningTokensPerSecond, color: .purple)
       }
 
       HStack(spacing: 16) {
-        Label("\(store.snapshot.activeSessions) 个活跃会话", systemImage: "rectangle.stack")
+        Label("\(store.snapshot.activeSessions) 个活跃会话", systemImage: "rectangle.stack.fill")
         Spacer()
-        Text("缓存占比 \(metrics.cacheRatio.formatted(.percent.precision(.fractionLength(0))))")
+        Text("缓存命中 \(metrics.cacheRatio.formatted(.percent.precision(.fractionLength(0))))")
+          .foregroundStyle(.teal)
       }
       .font(.caption)
       .foregroundStyle(.secondary)
     }
-    .padding(16)
+    .padding(14)
+    .oplMenuBarCard(tint: .cyan, isHero: true, cornerRadius: 14)
   }
 
   private var fuelSection: some View {
@@ -152,6 +152,9 @@ struct MonitorPanel: View {
       title: "燃料与配额",
       systemImage: "gauge.with.dots.needle.67percent",
       summary: fuelSummaryText,
+      iconTint: .blue,
+      cardStyle: true,
+      attentionOnlyDot: true,
       isExpanded: $ui.fuelExpanded
     ) {
       VStack(alignment: .leading, spacing: 8) {
@@ -319,8 +322,11 @@ struct MonitorPanel: View {
   private var sourcesSection: some View {
     OPLMenuBarCollapsibleSection(
       title: "数据源",
-      systemImage: "square.stack.3d.up",
+      systemImage: "square.stack.3d.up.fill",
       summary: sourcesSummaryText,
+      iconTint: .cyan,
+      cardStyle: true,
+      attentionOnlyDot: true,
       isExpanded: $ui.sourcesExpanded
     ) {
       VStack(alignment: .leading, spacing: 10) {
@@ -430,6 +436,9 @@ struct MonitorPanel: View {
       systemImage: "display.2",
       summary: store.ambientConnection.label,
       statusColor: ambientStatusColor,
+      iconTint: .teal,
+      cardStyle: true,
+      attentionOnlyDot: true,
       isExpanded: $ui.settingsExpanded
     ) {
       ambientSettings
