@@ -19,26 +19,26 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.66</string>
+	<string>0.2.67</string>
 	<key>CFBundleVersion</key>
-	<string>57</string>
+	<string>58</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>LSMultipleInstancesProhibited</key>
 	<true/>
 	<key>LSUIElement</key>
 	<true/>
-	<key>NSHighResolutionCapable</key>
-	<true/>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>OPL Fleet Agent shares read-only aggregate metrics with your self-hosted OPL Fleet Cockpit on the local network.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_ambient-ops._tcp</string>
 		<string>_opl-fleet-agent._tcp</string>
 	</array>
+	<key>NSHighResolutionCapable</key>
+	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright 2026 Feng Gao</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>OPL Fleet Agent shares read-only aggregate metrics with your self-hosted OPL Fleet Cockpit on the local network.</string>
 	<key>SUAutomaticallyUpdate</key>
 	<false/>
 	<key>SUEnableAutomaticChecks</key>

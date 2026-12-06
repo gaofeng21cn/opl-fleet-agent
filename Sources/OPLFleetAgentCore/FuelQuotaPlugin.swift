@@ -932,8 +932,8 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
 
     // Normalize window order when a provider (such as Antigravity CLI) reports 7d (10080m) in `primary`
     // and 5h (300m) in `secondary`, so `primaryWindow` is consistently the 5h session window.
-    let orderedPrimary: [String: Any]?
-    let orderedSecondary: [String: Any]?
+    var orderedPrimary: [String: Any]?
+    var orderedSecondary: [String: Any]?
     if let pMins, pMins >= 1_440, let sMins, sMins <= 720 {
       orderedPrimary = rawSecondary
       orderedSecondary = rawPrimary
@@ -943,6 +943,49 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
     } else {
       orderedPrimary = rawPrimary
       orderedSecondary = rawSecondary
+    }
+
+    // Prefer concrete Gemini/primary model buckets in `extraRateWindows` (used by CodexBar 0.17+ for Antigravity)
+    // so an unused 3rd-party `Claude/GPT` secondary bucket does not mask an active `Gemini 5-hour` window.
+    if let extras = dict["extraRateWindows"] as? [[String: Any]], !extras.isEmpty {
+      struct ExtraCandidate {
+        let isGemini: Bool
+        let minutes: Int
+        let used: Double
+        let dict: [String: Any]
+      }
+      var candidates: [ExtraCandidate] = []
+      for item in extras {
+        guard let win = item["window"] as? [String: Any] else { continue }
+        let mins =
+          (win["windowMinutes"] as? NSNumber)?.intValue
+          ?? (win["window_minutes"] as? NSNumber)?.intValue ?? 0
+        let used =
+          (win["usedPercent"] as? NSNumber)?.doubleValue
+          ?? (win["used_percent"] as? NSNumber)?.doubleValue ?? 0
+        let tag = "\((item["id"] as? String) ?? "") \((item["title"] as? String) ?? "")"
+          .lowercased()
+        candidates.append(
+          ExtraCandidate(
+            isGemini: tag.contains("gemini"),
+            minutes: mins,
+            used: used,
+            dict: win
+          )
+        )
+      }
+      func pickBest(_ pool: [ExtraCandidate]) -> [String: Any]? {
+        guard !pool.isEmpty else { return nil }
+        let geminiPool = pool.filter(\.isGemini)
+        let target = geminiPool.isEmpty ? pool : geminiPool
+        return target.max(by: { $0.used < $1.used })?.dict
+      }
+      if let best5h = pickBest(candidates.filter { $0.minutes > 0 && $0.minutes <= 720 }) {
+        orderedPrimary = best5h
+      }
+      if let best7d = pickBest(candidates.filter { $0.minutes >= 1_440 }) {
+        orderedSecondary = best7d
+      }
     }
 
     let primary = DualTrackFuelCollector.parseRateWindow(
@@ -987,7 +1030,9 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
         snapshotTTL
       )
     )
-    urls.append((cliCacheFileURL(), false, cliRefreshInterval))
+    // Read `.codexbar-cli-cache.json` refreshed by privileged `OPL Fleet Host` (`com.opl.agent-daemon`)
+    // up to `snapshotTTL` (45m) so unprivileged `OPLFleetAgent.app` never triggers browser/container TCC prompts.
+    urls.append((cliCacheFileURL(), false, snapshotTTL))
     return urls
   }
 
@@ -1005,14 +1050,48 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
     return nil
   }
 
+  /// Standalone fallback (only reached when `OPL Fleet Host` cache is absent): queries ONLY non-browser
+  /// CLI/OAuth providers (`codex`, `antigravity`) so unprivileged `OPLFleetAgent.app` NEVER triggers
+  /// macOS cross-app browser profile TCC prompts.
   private static func invokeCodexBarCLI(homeDirectory: URL) -> Data? {
     #if os(macOS)
       guard let executable = resolveCLIExecutable(homeDirectory: homeDirectory) else {
         return nil
       }
+      var mergedEntries: [[String: Any]] = []
+      for safeProvider in ["codex", "antigravity"] {
+        guard
+          let data = runSingleSafeProviderCLI(
+            executable: executable,
+            provider: safeProvider,
+            homeDirectory: homeDirectory
+          ),
+          let parsed = try? JSONSerialization.jsonObject(with: data)
+        else {
+          continue
+        }
+        if let arr = parsed as? [[String: Any]] {
+          mergedEntries.append(contentsOf: arr)
+        } else if let obj = parsed as? [String: Any] {
+          mergedEntries.append(obj)
+        }
+      }
+      guard !mergedEntries.isEmpty else { return nil }
+      return try? JSONSerialization.data(withJSONObject: mergedEntries)
+    #else
+      return nil
+    #endif
+  }
+
+  #if os(macOS)
+    private static func runSingleSafeProviderCLI(
+      executable: String,
+      provider: String,
+      homeDirectory: URL
+    ) -> Data? {
       let proc = Process()
       proc.executableURL = URL(fileURLWithPath: executable)
-      proc.arguments = ["usage", "--format", "json"]
+      proc.arguments = ["usage", "--format", "json", "--provider", provider]
       var env = ProcessInfo.processInfo.environment
       env["HOME"] = homeDirectory.path
       env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
@@ -1031,7 +1110,7 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
       readGroup.enter()
       DispatchQueue.global(qos: .utility).async {
         let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-        if !data.isEmpty, data.count <= 2_097_152 {
+        if !data.isEmpty, data.count <= 1_048_576 {
           outBox.store(data)
         }
         readGroup.leave()
@@ -1046,17 +1125,15 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
         return nil
       }
 
-      if termSema.wait(timeout: .now() + 8.0) == .timedOut {
+      if termSema.wait(timeout: .now() + 6.0) == .timedOut {
         proc.terminate()
         _ = readGroup.wait(timeout: .now() + 0.5)
         return nil
       }
       _ = readGroup.wait(timeout: .now() + 1.0)
       return outBox.load()
-    #else
-      return nil
-    #endif
-  }
+    }
+  #endif
 
   private static func persistCLICacheAtomically(_ data: Data, to targetURL: URL) {
     let dir = targetURL.deletingLastPathComponent()

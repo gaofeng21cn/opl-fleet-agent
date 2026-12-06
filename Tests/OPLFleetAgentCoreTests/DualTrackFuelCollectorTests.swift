@@ -472,5 +472,27 @@ final class DualTrackFuelCollectorTests: XCTestCase {
     XCTAssertEqual(geminiApp.billingMode, .officialSubscription)
     XCTAssertEqual(try XCTUnwrap(geminiApp.primaryWindow?.remainingPercent), 84.0, accuracy: 0.01)
     XCTAssertEqual(try XCTUnwrap(geminiApp.secondaryWindow?.remainingPercent), 65.0, accuracy: 0.01)
+
+    // Verify `extraRateWindows` selects active Gemini 5-hour bucket over idle Claude/GPT secondary bucket.
+    let extraWindowsJSON = """
+      [
+        {
+          "provider": "antigravity",
+          "source": "cli",
+          "usage": {
+            "primary": { "windowMinutes": 10080, "resetsAt": "\(reset7dISO)", "usedPercent": 80.0 },
+            "secondary": { "windowMinutes": 300, "resetsAt": "1970-01-01T00:00:00Z", "usedPercent": 0 },
+            "extraRateWindows": [
+              { "id": "antigravity-quota-summary-gemini-5h", "title": "Gemini 5-hour", "window": { "windowMinutes": 300, "resetsAt": "\(reset5hISO)", "usedPercent": 2.0 } },
+              { "id": "antigravity-quota-summary-3p-5h", "title": "Claude/GPT 5-hour", "window": { "windowMinutes": 300, "resetsAt": "1970-01-01T00:00:00Z", "usedPercent": 0 } }
+            ]
+          }
+        }
+      ]
+      """
+    let parsedExtra = CodexBarQuotaPlugin.parseSnapshotData(Data(extraWindowsJSON.utf8), now: now)
+    let agyExtra = try XCTUnwrap(parsedExtra[FuelProviderID.antigravity])
+    XCTAssertEqual(try XCTUnwrap(agyExtra.primaryWindow?.remainingPercent), 98.0, accuracy: 0.01)
+    XCTAssertEqual(try XCTUnwrap(agyExtra.secondaryWindow?.remainingPercent), 20.0, accuracy: 0.01)
   }
 }
