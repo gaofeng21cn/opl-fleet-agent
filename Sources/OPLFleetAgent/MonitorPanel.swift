@@ -190,7 +190,7 @@ struct MonitorPanel: View {
   private func standaloneFuelRow(_ item: AgentFuelStatus) -> some View {
     let badgeText: String
     switch item.billingMode {
-    case .oplGatewayAPIKey: badgeText = "OPL Gateway"
+    case .oplGatewayAPIKey: badgeText = "模型网关"
     case .officialSubscription: badgeText = "官方订阅"
     case .customAPIKey: badgeText = "API"
     case .unconfigured: badgeText = "未配置"
@@ -231,9 +231,9 @@ struct MonitorPanel: View {
             }),
             let rem = grp.remainingQuotaUSD, !grp.unlimited
           {
-            return String(format: "OPL Gateway · 密钥余量 $%.2f", rem)
+            return String(format: "模型网关 · 密钥余量 $%.2f", rem)
           }
-          return "OPL Gateway"
+          return "模型网关"
         }()
         Text(hasFullBackup ? "\(baseDetail) · 订阅满额" : baseDetail)
           .font(.caption2)
