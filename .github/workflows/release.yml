@@ -48,6 +48,8 @@ jobs:
       volume_name: "OPL Fleet Agent"
       bundle_id: io.github.gaofeng21cn.opl-fleet-agent
       display_name: "OPL Fleet Agent"
+      brew_cask: opl-fleet-agent
+      distribution_profile: macos-windows-sparkle
       expected_team_id: SVVC4TA784
       signing_identity: "Developer ID Application: FENG GAO (SVVC4TA784)"
       expected_feed_url: "https://github.com/gaofeng21cn/opl-fleet-agent/releases/latest/download/appcast.xml"
@@ -199,22 +201,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          {
-            printf "## Distribution\n\nOPL Fleet Agent %s ships \`OPL-Fleet-Agent.dmg\` and Ed25519-signed Sparkle \`appcast.xml\` for macOS (supporting both in-app automatic updates and Homebrew Cask) and \`OPL-Fleet-Agent-Windows-*\` plus Ed25519-signed WinSparkle \`windows-appcast.xml\` for Windows.\n\n" "$version"
-            cat <<'EOF'
-          The unified OPL Homebrew Tap projects the signed and notarized macOS release after independent checksum verification (with `auto_updates true` so in-app Sparkle updates and Homebrew coexist cleanly):
-
-          ```bash
-          brew tap gaofeng21cn/one-person-lab
-          brew install --cask opl-fleet-agent
-          ```
-
-          ## Agent
-
-          Both desktop platforms ship first-class Ed25519-verified in-app automatic updates (Sparkle 2 on macOS via `appcast.xml` alongside Homebrew Cask `auto_updates true`, and WinSparkle on Windows via `windows-appcast.xml` alongside the standalone Inno Setup installer).
-          EOF
-          } >release-notes.md
+          notes_file="release-assets/release-notes.md"
+          if [ ! -s "$notes_file" ]; then
+            notes_file="$RUNNER_TEMP/release-notes.md"
+            printf '## 更新亮点\n\n- 例行版本更新与 macOS / Windows 双平台自动更新产物同步。\n' > "$notes_file"
+          fi
           gh release create "$GITHUB_REF_NAME" \
             release-assets/OPL-Fleet-Agent.dmg \
             release-assets/OPL-Fleet-Agent.dmg.sha256 \
@@ -226,8 +217,14 @@ jobs:
             release-assets/windows-appcast.xml \
             --repo "$GITHUB_REPOSITORY" \
             --title "OPL Fleet Agent $GITHUB_REF_NAME" \
-            --notes-file release-notes.md \
+            --notes-file "$notes_file" \
             --verify-tag
+      - name: Notify Homebrew Tap Cask Sync
+        uses: gaofeng21cn/opl-release/.github/actions/notify-homebrew-tap@v1
+        with:
+          target: opl-fleet-agent
+          release_tag: ${{ github.ref_name }}
+          dispatch_token: ${{ secrets.OPL_HOMEBREW_TAP_TOKEN }}
 
   readback:
     name: Read back public Release assets
