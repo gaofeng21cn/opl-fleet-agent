@@ -35,10 +35,19 @@ public struct UsageSourceBreakdown: Codable, Equatable, Sendable, Identifiable {
 public struct MultiSourceUsageSnapshot: Codable, Equatable, Sendable {
   public let combined: UsageSnapshot
   public let sources: [UsageSourceBreakdown]
+  public let antigravityDesktop: UsageSnapshot?
+  public let antigravityCLI: UsageSnapshot?
 
-  public init(combined: UsageSnapshot, sources: [UsageSourceBreakdown]) {
+  public init(
+    combined: UsageSnapshot,
+    sources: [UsageSourceBreakdown],
+    antigravityDesktop: UsageSnapshot? = nil,
+    antigravityCLI: UsageSnapshot? = nil
+  ) {
     self.combined = combined
     self.sources = sources
+    self.antigravityDesktop = antigravityDesktop
+    self.antigravityCLI = antigravityCLI
   }
 
   public func breakdown(for source: UsageSourceKind) -> UsageSourceBreakdown? {

@@ -190,13 +190,19 @@ struct MonitorPanel: View {
   private func standaloneFuelRow(_ item: AgentFuelStatus) -> some View {
     let badgeText: String
     switch item.billingMode {
-    case .oplGatewayAPIKey: badgeText = "Gateway 密钥池"
-    case .officialSubscription: badgeText = "官方订阅窗口"
-    case .customAPIKey: badgeText = "自定义 API Key"
+    case .oplGatewayAPIKey: badgeText = "OPL Gateway"
+    case .officialSubscription: badgeText = "官方订阅"
+    case .customAPIKey: badgeText = "API"
     case .unconfigured: badgeText = "未配置"
     }
 
-    let hasSubscriptionGauges = item.primaryWindow != nil || item.secondaryWindow != nil
+    let allWindows = [item.primaryWindow, item.secondaryWindow].compactMap { $0 }
+    let visibleWindows =
+      item.billingMode == .oplGatewayAPIKey
+      ? allWindows.filter { $0.remainingPercent < 99.5 }
+      : allWindows
+    let hasFullBackup =
+      item.billingMode == .oplGatewayAPIKey && !allWindows.isEmpty && visibleWindows.isEmpty
 
     return VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 6) {
@@ -213,66 +219,45 @@ struct MonitorPanel: View {
           Text("\(store.geminiAppActiveTasks) 活跃任务")
             .font(.caption2.monospacedDigit())
             .foregroundStyle(.secondary)
-        } else if item.backupSubscriptionAvailable && !hasSubscriptionGauges {
-          Text("含订阅备份")
-            .font(.caption2)
-            .foregroundStyle(.tertiary)
         }
       }
 
       switch item.billingMode {
       case .oplGatewayAPIKey:
-        if let slug = item.gatewayGroupSlug,
-          let grp = store.gatewaySnapshot?.groupQuotas.first(where: {
-            $0.groupSlug.lowercased() == slug.lowercased()
-          })
-        {
-          HStack(spacing: 4) {
-            Text(grp.maskedKey)
-              .font(.caption2.monospaced())
-            if let rem = grp.remainingQuotaUSD, !grp.unlimited {
-              Text(String(format: "· 密钥余量 $%.2f", rem))
-                .font(.caption2.monospacedDigit())
-            } else {
-              Text("· 共享网关账户余额")
-                .font(.caption2)
-            }
+        let baseDetail: String = {
+          if let slug = item.gatewayGroupSlug,
+            let grp = store.gatewaySnapshot?.groupQuotas.first(where: {
+              $0.groupSlug.lowercased() == slug.lowercased()
+            }),
+            let rem = grp.remainingQuotaUSD, !grp.unlimited
+          {
+            return String(format: "OPL Gateway · 密钥余量 $%.2f", rem)
           }
+          return "OPL Gateway"
+        }()
+        Text(hasFullBackup ? "\(baseDetail) · 订阅满额" : baseDetail)
+          .font(.caption2)
           .foregroundStyle(.secondary)
-        } else {
-          Text(item.accountOrEndpointLabel ?? "已路由至 模型网关")
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-        }
-        if let w1 = item.primaryWindow {
-          subscriptionBar(w1)
-        }
-        if let w2 = item.secondaryWindow {
-          subscriptionBar(w2)
+        ForEach(visibleWindows.indices, id: \.self) { index in
+          subscriptionBar(visibleWindows[index])
         }
 
       case .officialSubscription:
-        if let w1 = item.primaryWindow {
-          subscriptionBar(w1)
+        ForEach(visibleWindows.indices, id: \.self) { index in
+          subscriptionBar(visibleWindows[index])
         }
-        if let w2 = item.secondaryWindow {
-          subscriptionBar(w2)
-        }
-        if !hasSubscriptionGauges {
+        if visibleWindows.isEmpty {
           Text(item.accountOrEndpointLabel ?? "官方订阅就绪")
             .font(.caption2)
             .foregroundStyle(.secondary)
         }
 
       case .customAPIKey:
-        Text(item.accountOrEndpointLabel ?? "自定义第三方 API Key")
+        Text("API")
           .font(.caption2)
           .foregroundStyle(.secondary)
-        if let w1 = item.primaryWindow {
-          subscriptionBar(w1)
-        }
-        if let w2 = item.secondaryWindow {
-          subscriptionBar(w2)
+        ForEach(visibleWindows.indices, id: \.self) { index in
+          subscriptionBar(visibleWindows[index])
         }
 
       case .unconfigured:

@@ -66,8 +66,8 @@ public struct AgentFuelStatus: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// Inspects local configurations, pluggable fail-open quota plugins (`FuelQuotaPlugin`),
-/// and `模型网关 Companion` routing metadata across three independent pools (`codex`, `antigravity`, `gemini_app`)
-/// plus optional `claude`. Missing or inactive plugins fail open silently without error.
+/// and `模型网关 Companion` routing metadata across independent pools (`codex`, `antigravity`, `antigravity_cli`, `gemini_app`, `claude`).
+/// Missing or inactive plugins fail open silently without error.
 public struct DualTrackFuelCollector: Sendable {
   public let homeDirectory: URL
   public let codexHome: URL
@@ -125,11 +125,17 @@ public struct DualTrackFuelCollector: Sendable {
     }
 
     if let antigravity = collectAntigravityFuel(
-      gatewayRoutingOverride: gatewayRoutingModes[FuelProviderID.antigravity]
-        ?? gatewayRoutingModes["agy"],
+      gatewayRoutingOverride: gatewayRoutingModes[FuelProviderID.antigravity],
       pluginSnapshot: resolvePluginQuota(for: FuelProviderID.antigravity, now: now)
     ) {
       results.append(antigravity)
+    }
+
+    if let antigravityCLI = collectAntigravityCLIFuel(
+      gatewayRoutingOverride: gatewayRoutingModes[FuelProviderID.antigravityCLI]
+        ?? gatewayRoutingModes["agy"]
+    ) {
+      results.append(antigravityCLI)
     }
 
     if let geminiApp = collectGeminiAppFuel(
@@ -189,10 +195,10 @@ public struct DualTrackFuelCollector: Sendable {
     if isGatewayRouted {
       return AgentFuelStatus(
         providerID: FuelProviderID.codex,
-        displayName: "Codex CLI",
+        displayName: "Codex",
         billingMode: .oplGatewayAPIKey,
         gatewayGroupSlug: "codex",
-        accountOrEndpointLabel: "模型网关 (\(gatewayOriginHost))",
+        accountOrEndpointLabel: "OPL Gateway",
         primaryWindow: pluginSnapshot?.primaryWindow,
         secondaryWindow: pluginSnapshot?.secondaryWindow,
         backupSubscriptionAvailable: hasOAuthSubscription || (pluginSnapshot?.hasWindows == true),
@@ -205,9 +211,9 @@ public struct DualTrackFuelCollector: Sendable {
     {
       return AgentFuelStatus(
         providerID: FuelProviderID.codex,
-        displayName: "Codex CLI",
+        displayName: "Codex",
         billingMode: .customAPIKey,
-        accountOrEndpointLabel: "API Key · \(host)",
+        accountOrEndpointLabel: "API",
         primaryWindow: pluginSnapshot?.primaryWindow,
         secondaryWindow: pluginSnapshot?.secondaryWindow,
         backupSubscriptionAvailable: hasOAuthSubscription || (pluginSnapshot?.hasWindows == true),
@@ -221,7 +227,7 @@ public struct DualTrackFuelCollector: Sendable {
     {
       return AgentFuelStatus(
         providerID: FuelProviderID.codex,
-        displayName: "Codex CLI",
+        displayName: "Codex",
         billingMode: .officialSubscription,
         accountOrEndpointLabel: "ChatGPT 官方订阅",
         primaryWindow: pluginSnapshot.primaryWindow,
@@ -232,10 +238,10 @@ public struct DualTrackFuelCollector: Sendable {
 
     if hasAuthApiKey {
       return AgentFuelStatus(
-        providerID: "codex",
-        displayName: "Codex CLI",
+        providerID: FuelProviderID.codex,
+        displayName: "Codex",
         billingMode: .customAPIKey,
-        accountOrEndpointLabel: "OpenAI API Key"
+        accountOrEndpointLabel: "API"
       )
     }
 
@@ -272,7 +278,7 @@ public struct DualTrackFuelCollector: Sendable {
         displayName: "Claude Code",
         billingMode: .oplGatewayAPIKey,
         gatewayGroupSlug: "claude",
-        accountOrEndpointLabel: "模型网关 (\(gatewayOriginHost))",
+        accountOrEndpointLabel: "OPL Gateway",
         primaryWindow: pluginSnapshot?.primaryWindow,
         secondaryWindow: pluginSnapshot?.secondaryWindow,
         backupSubscriptionAvailable: hasSubCreds,
@@ -285,7 +291,7 @@ public struct DualTrackFuelCollector: Sendable {
         providerID: FuelProviderID.claude,
         displayName: "Claude Code",
         billingMode: .customAPIKey,
-        accountOrEndpointLabel: "API Key · \(baseHost)",
+        accountOrEndpointLabel: "API",
         primaryWindow: pluginSnapshot?.primaryWindow,
         secondaryWindow: pluginSnapshot?.secondaryWindow,
         backupSubscriptionAvailable: hasSubCreds,
@@ -312,38 +318,29 @@ public struct DualTrackFuelCollector: Sendable {
         providerID: "claude",
         displayName: "Claude Code",
         billingMode: .customAPIKey,
-        accountOrEndpointLabel: "Anthropic API Key"
+        accountOrEndpointLabel: "API"
       )
     }
 
     return nil
   }
 
-  // MARK: - Antigravity & Gemini App (Strictly Separated Pools)
+  // MARK: - Antigravity Desktop, Antigravity CLI & Gemini App (Strictly Separated Pools)
 
   private func collectAntigravityFuel(
     gatewayRoutingOverride: String?,
     pluginSnapshot: FuelQuotaPluginSnapshot?
   ) -> AgentFuelStatus? {
-    let oplAgyCreds = homeDirectory.appendingPathComponent(
-      ".opl/state/gateway/gemini-credentials.json")
     let agyDir = homeDirectory.appendingPathComponent(".gemini/antigravity", isDirectory: true)
-    let agyCliDir = homeDirectory.appendingPathComponent(
-      ".gemini/antigravity-cli", isDirectory: true)
+    let hasLocalAntigravity = FileManager.default.fileExists(atPath: agyDir.path)
 
-    let hasLocalAntigravity =
-      FileManager.default.fileExists(atPath: agyDir.path)
-      || FileManager.default.fileExists(atPath: agyCliDir.path)
-
-    if gatewayRoutingOverride == "gateway_active"
-      || FileManager.default.fileExists(atPath: oplAgyCreds.path)
-    {
+    if gatewayRoutingOverride == "gateway_active" {
       return AgentFuelStatus(
         providerID: FuelProviderID.antigravity,
         displayName: "Antigravity",
         billingMode: .oplGatewayAPIKey,
         gatewayGroupSlug: "gemini",
-        accountOrEndpointLabel: "模型网关 · Gemini 组",
+        accountOrEndpointLabel: "OPL Gateway",
         primaryWindow: pluginSnapshot?.primaryWindow,
         secondaryWindow: pluginSnapshot?.secondaryWindow,
         backupSubscriptionAvailable: hasLocalAntigravity || (pluginSnapshot?.hasWindows == true),
@@ -356,10 +353,51 @@ public struct DualTrackFuelCollector: Sendable {
         providerID: FuelProviderID.antigravity,
         displayName: "Antigravity",
         billingMode: .officialSubscription,
-        accountOrEndpointLabel: "Google AI 订阅 · Antigravity",
+        accountOrEndpointLabel: "Google AI 订阅",
         primaryWindow: pluginSnapshot.primaryWindow,
         secondaryWindow: pluginSnapshot.secondaryWindow,
         sourcePluginID: pluginSnapshot.pluginID
+      )
+    }
+
+    return nil
+  }
+
+  private func collectAntigravityCLIFuel(
+    gatewayRoutingOverride: String?
+  ) -> AgentFuelStatus? {
+    let oplAgyCreds = homeDirectory.appendingPathComponent(
+      ".opl/state/gateway/gemini-credentials.json")
+    let crommaWrapper = homeDirectory.appendingPathComponent(
+      ".crommacode/bin/agy-opl-gateway")
+    let crommaKey = homeDirectory.appendingPathComponent(
+      ".crommacode/keys/agent.antigravity-opl-gateway.apiKey.key")
+
+    let hasGatewayWrapper =
+      FileManager.default.fileExists(atPath: oplAgyCreds.path)
+      || (FileManager.default.isExecutableFile(atPath: crommaWrapper.path)
+        && FileManager.default.fileExists(atPath: crommaKey.path))
+
+    if gatewayRoutingOverride == "gateway_active" || hasGatewayWrapper {
+      return AgentFuelStatus(
+        providerID: FuelProviderID.antigravityCLI,
+        displayName: "Antigravity CLI",
+        billingMode: .oplGatewayAPIKey,
+        gatewayGroupSlug: "gemini",
+        accountOrEndpointLabel: "OPL Gateway",
+        primaryWindow: nil,
+        secondaryWindow: nil,
+        backupSubscriptionAvailable: false,
+        sourcePluginID: nil
+      )
+    }
+
+    if gatewayRoutingOverride == "custom_apikey" {
+      return AgentFuelStatus(
+        providerID: FuelProviderID.antigravityCLI,
+        displayName: "Antigravity CLI",
+        billingMode: .customAPIKey,
+        accountOrEndpointLabel: "API"
       )
     }
 
@@ -376,7 +414,7 @@ public struct DualTrackFuelCollector: Sendable {
       providerID: FuelProviderID.geminiApp,
       displayName: "Gemini App",
       billingMode: .officialSubscription,
-      accountOrEndpointLabel: "Google AI 订阅 · Gemini App",
+      accountOrEndpointLabel: "Google AI 订阅",
       primaryWindow: pluginSnapshot.primaryWindow,
       secondaryWindow: pluginSnapshot.secondaryWindow,
       sourcePluginID: pluginSnapshot.pluginID

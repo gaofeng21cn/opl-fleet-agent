@@ -50,21 +50,26 @@ final class DualTrackFuelCollectorTests: XCTestCase {
     )
 
     let codex = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.codex })
+    XCTAssertEqual(codex.displayName, "Codex")
     XCTAssertEqual(codex.billingMode, .oplGatewayAPIKey)
+    XCTAssertEqual(codex.accountOrEndpointLabel, "OPL Gateway")
     XCTAssertEqual(codex.gatewayGroupSlug, "codex")
     XCTAssertTrue(codex.backupSubscriptionAvailable)
     XCTAssertNil(codex.primaryWindow)
 
     let claude = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.claude })
     XCTAssertEqual(claude.billingMode, .oplGatewayAPIKey)
+    XCTAssertEqual(claude.accountOrEndpointLabel, "OPL Gateway")
     XCTAssertEqual(claude.gatewayGroupSlug, "claude")
     XCTAssertTrue(claude.backupSubscriptionAvailable)
 
-    let agy = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.antigravity })
-    XCTAssertEqual(agy.displayName, "Antigravity")
-    XCTAssertEqual(agy.billingMode, .oplGatewayAPIKey)
-    XCTAssertEqual(agy.gatewayGroupSlug, "gemini")
-    XCTAssertTrue(agy.backupSubscriptionAvailable)
+    let agyCLI = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.antigravityCLI })
+    XCTAssertEqual(agyCLI.displayName, "Antigravity CLI")
+    XCTAssertEqual(agyCLI.billingMode, .oplGatewayAPIKey)
+    XCTAssertEqual(agyCLI.accountOrEndpointLabel, "OPL Gateway")
+    XCTAssertEqual(agyCLI.gatewayGroupSlug, "gemini")
+    XCTAssertFalse(agyCLI.backupSubscriptionAvailable)
+    XCTAssertNil(statuses.first { $0.providerID == FuelProviderID.antigravity })
     XCTAssertNil(statuses.first { $0.providerID == FuelProviderID.geminiApp })
   }
 
@@ -139,12 +144,13 @@ final class DualTrackFuelCollectorTests: XCTestCase {
     let statuses = collector.collect()
 
     let codex = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.codex })
+    XCTAssertEqual(codex.displayName, "Codex")
     XCTAssertEqual(codex.billingMode, .customAPIKey)
-    XCTAssertEqual(codex.accountOrEndpointLabel, "API Key · openrouter.ai")
+    XCTAssertEqual(codex.accountOrEndpointLabel, "API")
 
     let claude = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.claude })
     XCTAssertEqual(claude.billingMode, .customAPIKey)
-    XCTAssertEqual(claude.accountOrEndpointLabel, "API Key · api.deepseek.com")
+    XCTAssertEqual(claude.accountOrEndpointLabel, "API")
   }
 
   func testSeparatesCodexAntigravityAndGeminiAppQuotasAndRejectsLegacyGeminiCLI() throws {
@@ -454,12 +460,16 @@ final class DualTrackFuelCollectorTests: XCTestCase {
     )
 
     let codex = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.codex })
+    XCTAssertEqual(codex.displayName, "Codex")
     XCTAssertEqual(codex.billingMode, .oplGatewayAPIKey)
+    XCTAssertEqual(codex.accountOrEndpointLabel, "OPL Gateway")
     XCTAssertEqual(try XCTUnwrap(codex.primaryWindow?.remainingPercent), 95.0, accuracy: 0.01)
     XCTAssertEqual(try XCTUnwrap(codex.secondaryWindow?.remainingPercent), 88.0, accuracy: 0.01)
 
     let agy = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.antigravity })
-    XCTAssertEqual(agy.billingMode, .oplGatewayAPIKey)
+    XCTAssertEqual(agy.displayName, "Antigravity")
+    XCTAssertEqual(agy.billingMode, .officialSubscription)
+    XCTAssertEqual(agy.accountOrEndpointLabel, "Google AI 订阅")
     // Normalized: 5h window in primaryWindow (100% remaining, idle sentinel hint), 7d weekly in secondaryWindow (20.5% remaining).
     XCTAssertEqual(agy.primaryWindow?.label, "5h 会话窗口")
     XCTAssertEqual(try XCTUnwrap(agy.primaryWindow?.remainingPercent), 100.0, accuracy: 0.01)
@@ -468,8 +478,16 @@ final class DualTrackFuelCollectorTests: XCTestCase {
     XCTAssertEqual(agy.secondaryWindow?.label, "7d 周限额")
     XCTAssertEqual(try XCTUnwrap(agy.secondaryWindow?.remainingPercent), 20.5, accuracy: 0.01)
 
+    let agyCLI = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.antigravityCLI })
+    XCTAssertEqual(agyCLI.displayName, "Antigravity CLI")
+    XCTAssertEqual(agyCLI.billingMode, .oplGatewayAPIKey)
+    XCTAssertEqual(agyCLI.accountOrEndpointLabel, "OPL Gateway")
+    XCTAssertNil(agyCLI.primaryWindow)
+    XCTAssertFalse(agyCLI.backupSubscriptionAvailable)
+
     let geminiApp = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.geminiApp })
     XCTAssertEqual(geminiApp.billingMode, .officialSubscription)
+    XCTAssertEqual(geminiApp.accountOrEndpointLabel, "Google AI 订阅")
     XCTAssertEqual(try XCTUnwrap(geminiApp.primaryWindow?.remainingPercent), 84.0, accuracy: 0.01)
     XCTAssertEqual(try XCTUnwrap(geminiApp.secondaryWindow?.remainingPercent), 65.0, accuracy: 0.01)
 
@@ -494,5 +512,154 @@ final class DualTrackFuelCollectorTests: XCTestCase {
     let agyExtra = try XCTUnwrap(parsedExtra[FuelProviderID.antigravity])
     XCTAssertEqual(try XCTUnwrap(agyExtra.primaryWindow?.remainingPercent), 98.0, accuracy: 0.01)
     XCTAssertEqual(try XCTUnwrap(agyExtra.secondaryWindow?.remainingPercent), 20.0, accuracy: 0.01)
+  }
+
+  func testSplitsAntigravityDesktopSubscriptionAndCLIGatewayIndependently() throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("dual-track-agy-split-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let now = Date(timeIntervalSince1970: 1_796_480_000)
+    let iso = ISO8601DateFormatter()
+    let reset5hISO = iso.string(from: now.addingTimeInterval(2 * 3600))
+    let reset7dISO = iso.string(from: now.addingTimeInterval(5 * 86_400))
+
+    let crommaBin = root.appendingPathComponent(".crommacode/bin", isDirectory: true)
+    let crommaKeys = root.appendingPathComponent(".crommacode/keys", isDirectory: true)
+    try FileManager.default.createDirectory(at: crommaBin, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: crommaKeys, withIntermediateDirectories: true)
+    let wrapper = crommaBin.appendingPathComponent("agy-opl-gateway")
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: wrapper)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+    try Data("sk-test".utf8).write(
+      to: crommaKeys.appendingPathComponent("agent.antigravity-opl-gateway.apiKey.key"))
+
+    let agySnap = FuelQuotaPluginSnapshot(
+      pluginID: "antigravity-local-server",
+      primaryWindow: SubscriptionRateWindow(
+        label: "5h 会话窗口",
+        usedPercent: 11.0,
+        resetsAt: iso.date(from: reset5hISO),
+        resetHint: "2h 0m 后重置"
+      ),
+      secondaryWindow: SubscriptionRateWindow(
+        label: "7d 周限额",
+        usedPercent: 4.0,
+        resetsAt: iso.date(from: reset7dISO),
+        resetHint: "5d 0h 后重置"
+      )
+    )
+
+    let collector = DualTrackFuelCollector(
+      homeDirectory: root,
+      plugins: [AntigravityLocalServerQuotaPlugin(enableLiveProcessProbe: false) { _ in agySnap }]
+    )
+    let statuses = collector.collect(gatewayRoutingModes: ["agy": "gateway_active"], now: now)
+
+    let desktop = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.antigravity })
+    XCTAssertEqual(desktop.displayName, "Antigravity")
+    XCTAssertEqual(desktop.billingMode, .officialSubscription)
+    XCTAssertEqual(desktop.accountOrEndpointLabel, "Google AI 订阅")
+    XCTAssertEqual(try XCTUnwrap(desktop.primaryWindow?.remainingPercent), 89.0, accuracy: 0.01)
+
+    let cli = try XCTUnwrap(statuses.first { $0.providerID == FuelProviderID.antigravityCLI })
+    XCTAssertEqual(cli.displayName, "Antigravity CLI")
+    XCTAssertEqual(cli.billingMode, .oplGatewayAPIKey)
+    XCTAssertEqual(cli.accountOrEndpointLabel, "OPL Gateway")
+    XCTAssertNil(cli.primaryWindow)
+    XCTAssertFalse(cli.backupSubscriptionAvailable)
+  }
+
+  func testCodexBarFreshCacheMissDoesNotInvokeFallbackOrClobberGeminiApp() throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("dual-track-no-clobber-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let now = Date(timeIntervalSince1970: 1_796_481_000)
+    let iso = ISO8601DateFormatter()
+    let reset5hISO = iso.string(from: now.addingTimeInterval(2 * 3600))
+    let reset7dISO = iso.string(from: now.addingTimeInterval(4 * 86_400))
+
+    let cacheDir = root.appendingPathComponent(".local/state/opl-fleet/fuel-plugins", isDirectory: true)
+    try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+    let hostCacheURL = cacheDir.appendingPathComponent(".codexbar-cli-cache.json")
+    let hostWrittenJSON = """
+      [
+        {
+          "provider": "codex",
+          "source": "oauth",
+          "primary": { "windowMinutes": 300, "resetsAt": "\(reset5hISO)", "usedPercent": 0.0 }
+        },
+        {
+          "provider": "gemini",
+          "source": "Gemini app",
+          "primary": { "windowMinutes": 300, "resetsAt": "\(reset5hISO)", "usedPercent": 98.0 },
+          "secondary": { "windowMinutes": 10080, "resetsAt": "\(reset7dISO)", "usedPercent": 42.0 }
+        }
+      ]
+      """
+    try Data(hostWrittenJSON.utf8).write(to: hostCacheURL)
+    try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: hostCacheURL.path)
+
+    final class CounterBox: @unchecked Sendable {
+      var calls = 0
+    }
+    let counter = CounterBox()
+    let plugin = CodexBarQuotaPlugin(
+      homeDirectory: root,
+      customCLIRunner: {
+        counter.calls += 1
+        return Data(#"[{"provider":"codex","source":"oauth"}]"#.utf8)
+      }
+    )
+
+    XCTAssertNil(plugin.fetchQuota(for: FuelProviderID.claude, now: now))
+    XCTAssertEqual(counter.calls, 0)
+    let gemini = try XCTUnwrap(plugin.fetchQuota(for: FuelProviderID.geminiApp, now: now))
+    XCTAssertEqual(try XCTUnwrap(gemini.primaryWindow?.remainingPercent), 2.0, accuracy: 0.01)
+  }
+
+  func testMultiSourceScannerSeparatesAntigravityDesktopAndCLISnapshots() async throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-source-agy-split-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let now = Date()
+    let ts = now.addingTimeInterval(-5).formatted(.iso8601)
+    let desktopBrain = root.appendingPathComponent(".gemini/antigravity/brain", isDirectory: true)
+    let cliBrain = root.appendingPathComponent(".gemini/antigravity-cli/brain", isDirectory: true)
+    let desktopLog = desktopBrain.appendingPathComponent("c1/.system_generated/logs", isDirectory: true)
+    let cliLog = cliBrain.appendingPathComponent("c2/.system_generated/logs", isDirectory: true)
+    try FileManager.default.createDirectory(at: desktopLog, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: cliLog, withIntermediateDirectories: true)
+
+    let desktopLine =
+      #"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"\#(ts)","model":"gemini-4-neon","input_tokens":600,"cache_read_tokens":600,"output_tokens":0}"#
+      + "\n"
+    let cliLine =
+      #"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"\#(ts)","model":"gemini-4-neon","input_tokens":300,"cache_read_tokens":300,"output_tokens":0}"#
+      + "\n"
+    let dFile = desktopLog.appendingPathComponent("transcript.jsonl")
+    let cFile = cliLog.appendingPathComponent("transcript.jsonl")
+    try Data(desktopLine.utf8).write(to: dFile)
+    try Data(cliLine.utf8).write(to: cFile)
+    try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: dFile.path)
+    try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: cFile.path)
+
+    let scanner = MultiSourceSessionScanner(
+      configuration: UsageSourceConfiguration(
+        codexEnabled: false,
+        antigravityEnabled: true,
+        codexHome: root.appendingPathComponent(".codex", isDirectory: true),
+        antigravityBrainRoots: [desktopBrain, cliBrain]
+      )
+    )
+    let multi = await scanner.refresh(now: now)
+    XCTAssertEqual(multi.antigravityDesktop?.oneMinute.totalTokens, 1_200)
+    XCTAssertEqual(multi.antigravityDesktop?.activeSessions, 1)
+    XCTAssertEqual(multi.antigravityCLI?.oneMinute.totalTokens, 600)
+    XCTAssertEqual(multi.antigravityCLI?.activeSessions, 1)
+    XCTAssertEqual(multi.breakdown(for: .antigravity)?.snapshot.oneMinute.totalTokens, 1_800)
+    XCTAssertEqual(multi.breakdown(for: .antigravity)?.snapshot.activeSessions, 2)
   }
 }
