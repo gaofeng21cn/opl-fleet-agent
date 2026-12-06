@@ -62,6 +62,8 @@ final class MonitorStore: ObservableObject {
   private var openedAmbientPairingRequestID: String?
   private var lastObservedSnapshot: AmbientOpsAgentSnapshot?
   private var latestObservation: AmbientOpsMachineObservation?
+  private var antigravityDesktopSnapshot: UsageSnapshot?
+  private var antigravityCLISnapshot: UsageSnapshot?
   private var lastPublishedAgentPayload: FleetAgentSlotPayload?
   private var directServer: AmbientOpsDirectServer?
   private var hostTelemetry = HostTelemetrySampler()
@@ -530,8 +532,11 @@ final class MonitorStore: ObservableObject {
     let metrics = selectedWindow.metrics(from: snapshot)
     let codexSnap = breakdown(for: .codex)?.snapshot
     let agySnap = breakdown(for: .antigravity)?.snapshot
+    let agyDesktopSnap = antigravityDesktopSnapshot ?? agySnap
+    let agyCLISnap = antigravityCLISnapshot
     let codexTps = codexSnap.map { selectedWindow.metrics(from: $0).tokensPerSecond }
-    let agyTps = agySnap.map { selectedWindow.metrics(from: $0).tokensPerSecond }
+    let agyDesktopTps = agyDesktopSnap.map { selectedWindow.metrics(from: $0).tokensPerSecond }
+    let agyCLITps = agyCLISnap.map { selectedWindow.metrics(from: $0).tokensPerSecond }
 
     let isoFormatter = ISO8601DateFormatter()
     let mappedProviders: [ProviderFuelItem] = collectedFuel.map { item in
@@ -565,8 +570,11 @@ final class MonitorStore: ObservableObject {
         tps = codexEnabled ? codexTps : nil
         activeCount = codexSnap?.activeSessions ?? 0
       case FuelProviderID.antigravity, "agy":
-        tps = antigravityEnabled ? agyTps : nil
-        activeCount = agySnap?.activeSessions ?? 0
+        tps = antigravityEnabled ? agyDesktopTps : nil
+        activeCount = agyDesktopSnap?.activeSessions ?? 0
+      case FuelProviderID.antigravityCLI:
+        tps = antigravityEnabled ? agyCLITps : nil
+        activeCount = agyCLISnap?.activeSessions ?? 0
       case FuelProviderID.geminiApp:
         tps = nil
         activeCount = geminiTasks
@@ -691,6 +699,8 @@ final class MonitorStore: ObservableObject {
       let multi = await scanner.refresh(now: effectiveNow)
       snapshot = multi.combined
       sourceBreakdowns = multi.sources
+      antigravityDesktopSnapshot = multi.antigravityDesktop
+      antigravityCLISnapshot = multi.antigravityCLI
       let slotsForFuel = enableFleetBridgeIntegration ? fleetBridgeBus.readActiveSlots(now: effectiveNow) : [:]
       let routingModes = (slotsForFuel[.gateway]?.gateway ?? fleetBridgeBus.readFallbackGatewayPayload())?.agentRoutingModes ?? [:]
       let collector = self.fuelCollector

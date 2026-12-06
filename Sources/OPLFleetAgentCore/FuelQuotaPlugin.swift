@@ -3,6 +3,7 @@ import Foundation
 public enum FuelProviderID {
   public static let codex = "codex"
   public static let antigravity = "antigravity"
+  public static let antigravityCLI = "antigravity_cli"
   public static let geminiApp = "gemini_app"
   public static let claude = "claude"
 }
@@ -709,6 +710,7 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
     guard supportedProviderIDs.contains(providerID) else { return nil }
 
     // 1. Check explicit or external non-TCC state files first.
+    var sawFreshValidCache = false
     for (url, isExplicit, maxAge) in candidateURLs() {
       guard FileManager.default.fileExists(atPath: url.path),
         let data = try? Data(contentsOf: url, options: [.mappedIfSafe]),
@@ -729,6 +731,9 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
         snapshotTTL: snapshotTTL,
         now: now
       )
+      if !parsed.isEmpty {
+        sawFreshValidCache = true
+      }
       if let matched = parsed[providerID], matched.hasWindows {
         return matched
       }
@@ -736,9 +741,21 @@ public struct CodexBarQuotaPlugin: FuelQuotaPlugin {
 
     // 2. Fail-open CLI probe (`codexbar usage --format json`) with shared 180s memo + disk cache.
     if let customCLIRunner {
+      if sawFreshValidCache {
+        return nil
+      }
       guard let data = customCLIRunner() else { return nil }
       let parsed = Self.parseSnapshotData(data, snapshotTTL: snapshotTTL, now: now)
       return parsed[providerID]?.hasWindows == true ? parsed[providerID] : nil
+    }
+
+    // Never overwrite a fresh Host-written cache (which includes `gemini_app`) just because an
+    // unrelated provider like `claude` is absent, and only probe providers supported by CLI fallback.
+    if sawFreshValidCache {
+      return nil
+    }
+    guard providerID == FuelProviderID.codex || providerID == FuelProviderID.antigravity else {
+      return nil
     }
 
     guard enableLiveCLIProbe else { return nil }

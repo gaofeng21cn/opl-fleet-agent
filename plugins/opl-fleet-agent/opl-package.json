@@ -2,7 +2,7 @@
   "schema_version": "opl.package.v2",
   "identity": {
     "id": "opl-fleet-agent",
-    "version": "0.2.67",
+    "version": "0.2.68",
     "intent": "extension",
     "name": {
       "zh-CN": "OPL Fleet Agent Integration",
